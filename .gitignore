@@ -1,0 +1,45 @@
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+
+# Testing
+coverage/
+
+# IDE
+.vscode/
+.idea/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Database backups
+*.dump
+*.backup
+
+# Data enrichment cache
+anilist_enriched.jsonl
+.cache/
+cache/
+
+# Temporary files
+tmp/
+temp/
