@@ -1,6 +1,6 @@
-# AniMatch — Personalized Anime Recommendation System
+# AniMatch 2.6 — Personalized Anime Recommendation System
 
-![Version](https://img.shields.io/badge/version-2.5-blue)
+![Version](https://img.shields.io/badge/version-2.6-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-20232A?logo=react)
 ![Fastify](https://img.shields.io/badge/Fastify-000000?logo=fastify)
@@ -9,40 +9,71 @@
 
 **Khám phá anime phù hợp với gu của bạn, thay vì chỉ dựa vào bảng xếp hạng.**
 
-AniMatch là hệ thống đề xuất anime cá nhân hóa, sử dụng phản hồi từ thao tác swipe để xây dựng hồ sơ sở thích theo thể loại, chủ đề và đặc trưng hình ảnh. Dự án được phát triển từ MVP Python/Streamlit thành ứng dụng full-stack TypeScript với React, Fastify và PostgreSQL.
+AniMatch là hệ thống đề xuất anime cá nhân hóa xây dựng trên TypeScript full-stack (**React + Vite · Fastify · PostgreSQL**), kết hợp **Content-Based TF-IDF**, **SigLIP Dense Visual Embeddings**, **Rocchio Preference Learning**, **MMR Diversity** và **Franchise Sequel Gate**.
 
-> Đây là dự án học tập đang phát triển và kiểm thử, chưa được xác nhận production-ready.
+> Đây là dự án học tập/nghiên cứu đang phát triển (tên thư mục phát triển nội bộ từ nhánh `2.5`, phát hành thực tế là **Update 2.6**).
+
+---
 
 ## Mục lục
 
-- [Cài đặt và chạy](#1-cài-đặt-và-chạy)
-- [Tính năng](#2-tính-năng)
-- [Recommendation engine](#3-recommendation-engine)
-- [Kiến trúc và cấu trúc source](#4-kiến-trúc-và-cấu-trúc-source)
-- [Dataset](#5-dataset)
-- [Kiểm thử và benchmark](#6-kiểm-thử-và-benchmark)
-- [Troubleshooting](#7-troubleshooting)
-- [Giới hạn và roadmap](#8-giới-hạn-và-roadmap)
+- [Điểm mới trong Update 2.6](#1-điểm-mới-trong-update-26)
+- [Cài đặt từ A–Z](#2-cài-đặt-từ-a-z)
+- [Nạp thêm dữ liệu Hentai / NSFW Mode (Tùy chọn)](#3-nạp-thêm-dữ-liệu-hentai--nsfw-mode-tùy-chọn)
+- [Tính năng chính](#4-tính-năng-chính)
+- [Kiến trúc & Recommendation Engine](#5-kiến-trúc--recommendation-engine)
+- [Dataset & Scripts](#6-dataset--scripts)
+- [Kiểm thử & Benchmark](#7-kiểm-thử--benchmark)
+- [Troubleshooting](#8-troubleshooting)
 
-## 1. Cài đặt và chạy
+---
 
-### 1.1. Yêu cầu môi trường
+## 1. Điểm mới trong Update 2.6
+
+- **SigLIP Visual DNA & Toán học Engine chuẩn hóa**:
+  - Tích hợp 12.156 vector hình ảnh SigLIP (`data/visual_embeddings.f16.bin`, 768 chiều) kèm **Mean-Centering** để khử lệch nón (anisotropy), giúp độ tương đồng hình ảnh trải đều trên `[-1, 1]`.
+  - Chuẩn hóa `contentScore`, tổng trọng số `relevance` về đúng `1.0`, sửa lỗi Rocchio normalization khi `Pass` sớm, sửa làm tròn IEEE-754 `float16`, đồng bộ trọng số `/api/vibe`, và dùng **Leave-One-Out** + `bayesianQuality` cho *Pick 1 Tonight*.
+- **Làm giàu & chuẩn hóa Themes (`import-anime.ts`)**:
+  - Tự động trích xuất thêm tag `Theme-*` và `Setting-*` (lọc spoiler, `rank >= 55`, tối đa 8 tag AniList) từ `data/anime_visual_enriched.csv` và gộp từ đồng nghĩa (`CGDCT`, `Workplace`, `Love Polygon`, `Time Travel`, `Iyashikei`...), nâng độ phủ theme từ **6.490** lên **8.105 / 12.156 anime** (265 theme chuẩn hóa).
+- **Strict Sequel Gate (Khóa/mở khóa theo từng phần)**:
+  - Nạp sẵn đồ thị `PREQUEL` / `PARENT` từ dữ liệu AniList + title-prefix matching (`Season 2`, `II/III/IV`, `R2`, `After Story`, `Gintama°`...) ngay khi khởi động API.
+  - Các phần sau bị khóa cứng **trước khi chạy MMR**; chỉ khi người dùng đánh dấu phần trước là **`Watched`** (`↑`) thì phần tiếp theo mới được mở khóa và nạp vào deck (kèm thông báo mở khóa trên UI). `Like`/`Pass` không mở khóa sequel.
+- **NSFW Mode (18+)**:
+  - Công tắc **18+ NSFW ON/OFF** trên Topbar và Preferences (có xác nhận tuổi).
+  - Khi tắt: ẩn hoàn toàn `Hentai`, `Erotica`, `Ecchi` khỏi Swipe, Discover, Search, Library và Radar.
+  - Khi bật: mở khóa dữ liệu 18+ với mức ưu tiên phân tầng (`Hentai/Erotica` > `Ecchi` > `SFW`) và ngưỡng sàn riêng (`5.5+`), kèm script `npm run hentai:fetch` (Jikan IPv4 + AniList GraphQL fallback) & `npm run hentai:import`.
+- **Random hóa Cold-Start Deck theo Profile**:
+  - Sử dụng `profile.id` làm `seed` cho nhiễu có kiểm soát ở những lượt đầu, giúp mỗi **New Profile** nhận được deck mở đầu khác nhau (không còn luôn đứng đầu bằng *Sousou no Frieren*) mà vẫn đúng gu và giữ ổn định khi tải lại trang.
+- **Nâng cấp UI/UX Swipe & Startup**:
+  - Card Swipe tự co giãn theo đúng tỷ lệ/độ phân giải thật của poster và tự nâng cấp ảnh MAL lên bản lớn (`424×600` / AniList `extraLarge`), không bị ép vuông hay mờ.
+  - Căn **Vibe Radar** ngang hàng với cạnh trên cùng của card; sửa hình học SVG radar để nhãn không đè lên đỉnh đa giác.
+  - Tự động retry `/api/options` khi Vite vừa khởi động trước Fastify (loại bỏ cảnh báo đỏ `500` giả lúc mới chạy `npm run dev`).
+
+---
+
+## 2. Cài đặt từ A–Z
+
+### 2.1. Yêu cầu môi trường
 
 | Phần mềm | Yêu cầu |
-|---|---|
-| [Node.js](https://nodejs.org/en/download) | 22 trở lên, ưu tiên LTS được hỗ trợ |
+| --- | --- |
+| [Node.js](https://nodejs.org/en/download) | **22 trở lên** (ưu tiên LTS) |
 | npm | Đi kèm Node.js |
-| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Đang chạy, có Docker Compose v2 |
-| [Git](https://git-scm.com/downloads) | Không bắt buộc nếu tải ZIP |
-| Internet | Cài dependencies, tải Docker image và sử dụng API bên ngoài |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Đang chạy (hỗ trợ Docker Compose v2) |
+| [Git](https://git-scm.com/downloads) | Để clone repo (hoặc tải file ZIP từ GitHub) |
 
-Hỗ trợ Windows, macOS và Linux có môi trường tương thích. Không cần Python, Streamlit, CUDA hay GPU. Có thể dùng PostgreSQL 17 cài riêng thay Docker nếu tự cấu hình kết nối.
+> Không cần Python, CUDA hay GPU để chạy web (Python chỉ dùng nếu bạn muốn tự chạy lại script trích xuất SigLIP embeddings). Có thể dùng PostgreSQL 17 cài trực tiếp thay Docker nếu tự cấu hình `DATABASE_URL`.
 
-### 1.2. Tải source
+### 2.2. Tải source code
 
-Trên GitHub, chọn **Code → Download ZIP**, giải nén, sau đó mở terminal tại thư mục `AniMatch-main` chứa `package.json`, `docker-compose.yml` và `.env.example`.
+```bash
+git clone https://github.com/ronnguyen579/AniMatch.git
+cd AniMatch
+```
 
-Kiểm tra môi trường:
+*(Nếu tải bằng ZIP từ GitHub: giải nén rồi mở terminal tại thư mục gốc chứa `package.json`, `docker-compose.yml` và `.env.example`.)*
+
+Kiểm tra nhanh môi trường:
 
 ```bash
 node -v
@@ -51,21 +82,21 @@ docker -v
 docker compose version
 ```
 
-### 1.3. Tạo cấu hình môi trường
+### 2.3. Tạo file cấu hình `.env`
 
-Windows PowerShell:
+**Windows PowerShell:**
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-macOS / Linux:
+**macOS / Linux:**
 
 ```bash
 cp .env.example .env
 ```
 
-Chỉ thực hiện khi chưa có `.env`. Cấu hình local mặc định:
+Nội dung `.env` mặc định:
 
 ```dotenv
 DATABASE_URL=postgres://animatch:animatch_dev@127.0.0.1:5432/animatch
@@ -75,9 +106,9 @@ WEB_ORIGIN=http://localhost:5173
 YOUTUBE_API_KEY=
 ```
 
-YouTube API key là tùy chọn; không cần để khởi động ứng dụng. Không đưa `.env` chứa thông tin thật lên GitHub. Mật khẩu mẫu chỉ dùng cho local development.
+> `YOUTUBE_API_KEY` là **tùy chọn** (nếu để trống, hệ thống vẫn dùng trailer mặc định từ Jikan/MyAnimeList). Không commit file `.env` lên GitHub.
 
-### 1.4. Cài dependencies và PostgreSQL
+### 2.4. Cài dependencies & khởi động PostgreSQL
 
 ```bash
 npm ci
@@ -85,226 +116,209 @@ docker compose up -d
 docker compose ps
 ```
 
-Đợi service `postgres` báo `healthy` trước khi tiếp tục. Lần đầu Docker có thể cần tải image PostgreSQL 17.
+Đợi container `postgres` chuyển sang trạng thái `healthy` (khoảng 5–10 giây ở lần chạy đầu).
 
-### 1.5. Khởi tạo database và import anime
+### 2.5. Khởi tạo bảng & Import dữ liệu anime
 
 ```bash
 npm run db:init
 npm run db:import
 ```
 
-Importer sử dụng `data/anime.csv`. Dataset đã có sẵn trong source; **không cần chạy script enrichment AniList để sử dụng ứng dụng**.
+- `db:init`: Tạo toàn bộ bảng và chạy migration cần thiết trong PostgreSQL.
+- `db:import`: Tự động ưu tiên import từ `data/anime_visual_enriched.csv` (12.156 anime kèm enriched themes, visual tags, palette, poster HD và cache quan hệ AniList). Thời gian chạy khoảng 15–40 giây.
 
-### 1.6. Khởi động ứng dụng
+### 2.6. Chạy ứng dụng
 
 ```bash
 npm run dev
 ```
 
-| Dịch vụ | Địa chỉ mặc định |
-|---|---|
-| Frontend | http://localhost:5173 |
-| Backend | http://localhost:3001 |
-| API health | http://localhost:3001/api/health |
+| Dịch vụ | Địa chỉ |
+| --- | --- |
+| **Giao diện Web (Frontend)** | http://127.0.0.1:5173 (hoặc http://localhost:5173) |
+| **REST API (Backend)** | http://127.0.0.1:3001 |
+| **Health Check** | http://127.0.0.1:3001/api/health |
 
-Giữ terminal đang chạy. Mở frontend trong trình duyệt. Nếu Vite chọn cổng khác, kiểm tra URL được in trong terminal và cấu hình origin tương ứng.
+Mở trình duyệt vào `http://127.0.0.1:5173` để bắt đầu sử dụng.
 
-### 1.7. Những lần chạy tiếp theo
+### 2.7. Các lần chạy tiếp theo & tắt ứng dụng
+
+- **Chạy lại:**
+  
+  ```bash
+  docker compose up -d
+  npm run dev
+  ```
+  
+- **Tắt ứng dụng:** Nhấn `Ctrl + C` ở terminal, sau đó dừng PostgreSQL (nếu muốn):
+  
+  ```bash
+  docker compose stop
+  ```
+  
+  > Dữ liệu được lưu bền vững trong Docker volume `animatch_pg`. **Không** dùng `docker compose down -v` nếu bạn muốn giữ lại database và lịch sử swipe.
+  
+
+---
+
+## 3. Nạp thêm dữ liệu Hentai / NSFW Mode (Tùy chọn)
+
+Dataset gốc (`12.156` anime) chỉ chứa rất ít phim 18+ (`7` Hentai, `27` Erotica, `335` Ecchi). Để nạp thêm kho phim Hentai/Erotica từ Jikan/MAL (tự động fallback sang AniList GraphQL nếu Jikan bị chặn/timeout):
 
 ```bash
-docker compose up -d
-npm run dev
+# Bước 1: Tải metadata về data/hentai.csv (mặc định 15 trang/genre)
+npm run hentai:fetch
+
+# Bước 2: Nạp vào PostgreSQL
+npm run hentai:import
 ```
 
-Không cần import lại nếu database và dataset không thay đổi. Khi schema hoặc dataset được cập nhật, chạy lại `db:init`, `db:import` theo yêu cầu bản nâng cấp rồi khởi động lại API.
-
-Dừng ứng dụng bằng `Ctrl+C`, sau đó có thể dừng database:
+Có thể tăng số trang tải để lấy nhiều bộ hơn:
 
 ```bash
-docker compose stop
+npm run hentai:fetch -- --pages=50
 ```
 
-Dữ liệu PostgreSQL được lưu trong Docker volume `animatch_pg`. Không dùng `docker compose down -v` nếu muốn giữ dữ liệu.
+Hoặc lấy trực tiếp từ AniList (50 bộ/trang):
 
-## 2. Tính năng
-
-### Ba chế độ khám phá
-
-| Mode | Định hướng |
-|---|---|
-| Eye-Candy First | Ưu tiên đặc trưng hình ảnh, học gu từ swipe |
-| Content First | Ưu tiên thể loại và chủ đề nội dung |
-| Lapsed User | Khám phá lại anime dựa trên gu và lịch sử trước đó |
-
-### Trải nghiệm người dùng
-
-- Swipe Like / Pass / Watched, Undo và cập nhật hồ sơ sở thích.
-- Vibe Radar thể hiện các tín hiệu gu nội dung và hình ảnh; bản 2.5 hướng đến tách Genre, Theme và Visual.
-- Franchise prerequisite gate kết hợp dữ liệu catalogue và quan hệ AniList để hạn chế đề xuất sequel chưa đủ điều kiện.
-- Bộ lọc số tập, ưu tiên chất lượng và trạng thái phát hành.
-- Chi tiết anime, synopsis, studio, poster và trailer khi nguồn dữ liệu hỗ trợ.
-- Watchlist, Library và Pick 1 Tonight; bản 2.5 hướng đến giải thích lựa chọn dựa trên tín hiệu sở thích.
-- Auto-Pivot giúp mở rộng khám phá khi phản hồi cho thấy gu hiện tại không còn phù hợp.
-
-Các tính năng phụ thuộc độ đầy đủ của metadata và cần tiếp tục kiểm thử tích hợp.
-
-## 3. Recommendation engine
-
-Engine TypeScript kết hợp content-based filtering, sparse TF-IDF, cập nhật hồ sơ theo Rocchio, quality scoring và Maximal Marginal Relevance (MMR) để cân bằng độ phù hợp và đa dạng. Bản 2.5 mở rộng tín hiệu Genre / Theme / Visual với trọng số theo mode, kết hợp cơ chế kiểm tra franchise.
-
-Luồng xử lý khái quát:
-
-```mermaid
-flowchart TD
-    A[Onboarding and swipe feedback] --> B[Taste profile]
-    C[Anime catalogue] --> D[Candidate selection and filters]
-    B --> E[Relevance and quality scoring]
-    D --> E
-    E --> F[Diversity and franchise checks]
-    F --> G[Recommendation deck]
-    G --> A
+```bash
+npm run hentai:fetch -- --source=anilist --pages=20
 ```
 
-Đây là sơ đồ logic tổng quát, không phải thứ tự gọi hàm chính xác của mọi endpoint. Engine không phải bản port bit-for-bit của scikit-learn trong MVP Python; kết quả ranking có thể khác.
+Sau khi import xong, **restart `npm run dev`** và bật công tắc **`18+ NSFW`** ở góc trên bên phải (hoặc trong **Preferences**).
 
-## 4. Kiến trúc và cấu trúc source
+---
+
+## 4. Tính năng chính
+
+- **3 Discovery Modes**:
+  - **Eye-Candy First** (`15% Genre · 15% Theme · 70% Visual`): Học gu thẩm mỹ/màu sắc/phong cách hình ảnh qua thao tác swipe và SigLIP Visual DNA.
+  - **Content First** (`48% Genre · 42% Theme · 10% Visual`): Tập trung vào thể loại và chủ đề cốt truyện.
+  - **Lapsed User** (`38% Genre · 37% Theme · 25% Visual`): Dành cho người quay lại xem anime, có cân nhắc suy giảm độ cũ của lịch sử.
+- **Swipe Experience**:
+  - Kéo **Phải / `ArrowRight`**: `Like`
+  - Kéo **Trái / `ArrowLeft`**: `Pass`
+  - Kéo **Lên / `ArrowUp`**: `Watched` (mở khóa các phần sequel tiếp theo)
+  - Kéo **Xuống / `ArrowDown`**: Mở trang chi tiết đầy đủ (full synopsis, studio, lịch chiếu, trailer YouTube nhúng, cây franchise AniList).
+  - Hỗ trợ **Undo**, **Auto-Pivot** (khi Pass/Watched 3 lần liên tiếp), và **Watchlist**.
+- **Live Taste DNA (Vibe Radar)**: 3 tab trực quan **Genre Radar**, **Theme Radar**, **Visual Radar** cập nhật theo thời gian thực.
+- **My Library & Pick 1 Tonight**: Quản lý danh sách Liked / Passed / Watched / Watchlist, đưa anime quay lại deck, và gợi ý *Pick 1 Tonight* theo ngày với giải thích chi tiết từng kênh điểm.
+
+---
+
+## 5. Kiến trúc & Recommendation Engine
 
 ```mermaid
 flowchart LR
-    U[Browser] --> W[React + Vite]
-    W --> A[Fastify REST API]
+    U[Browser] --> W[React + Vite :5173]
+    W -->|"/api proxy"| A[Fastify API :3001]
     A --> E[TypeScript Engine]
-    A --> P[(PostgreSQL)]
-    A --> X[AniList / Media APIs]
-    C[CSV dataset] --> I[Import scripts]
+    A --> P[(PostgreSQL :5432)]
+    A --> X[AniList / Jikan / YouTube APIs]
+    C[CSV & SigLIP Embeddings] --> I[Import Scripts]
     I --> P
 ```
 
-Dự án dùng npm Workspaces trong một monorepo.
+### Cấu trúc thư mục
 
 ```text
 AniMatch/
 ├── apps/
-│   ├── api/                 # Fastify REST API
-│   │   └── src/             # API, franchise, AniList, media, YouTube
-│   └── web/                 # React + Vite
-│       └── src/             # UI, swipe, radar, library
+│   ├── api/                 # Fastify REST API, franchise gate, media cache, embeddings loader
+│   └── web/                 # React + Vite frontend, Swipe UI, Vibe Radar, Library
 ├── packages/
-│   ├── engine/              # Recommendation engine
-│   └── shared/              # Shared TypeScript contracts
+│   ├── engine/              # Recommendation engine (TF-IDF, Rocchio, SigLIP, Bayesian, MMR)
+│   └── shared/              # Kiểu dữ liệu & helper dùng chung (NSFW, visual style taxonomy)
 ├── database/
-│   └── schema.sql           # PostgreSQL schema
+│   └── schema.sql           # PostgreSQL schema & migrations
 ├── data/
-│   ├── anime.csv            # Dataset dùng khi import
-│   └── readme.md
+│   ├── anime.csv            # Dataset gốc (12.156 anime)
+│   ├── anime_enriched.csv   # Dataset đã merge AniList
+│   ├── anime_visual_enriched.csv  # Dataset đầy đủ nhất (mặc định khi import)
+│   ├── visual_embeddings.f16.bin  # SigLIP float16 embeddings (768-dim)
+│   └── visual_embeddings_ids.json # Index ID của embeddings
 ├── scripts/
-│   ├── init-db.ts
-│   └── import-anime.ts
+│   ├── init-db.ts           # Khởi tạo schema PostgreSQL
+│   ├── import-anime.ts      # Import CSV + enrich themes + cache quan hệ AniList
+│   ├── fetch-hentai.mjs     # Fetch Hentai/Erotica (Jikan IPv4 + AniList fallback)
+│   └── extract-visual-metadata.py # Pipeline Python trích xuất màu sắc & SigLIP (tùy chọn)
 ├── benchmarks/
-│   └── run.ts
-├── tests/
-├── anilist_enrich.mjs       # Enrichment tùy chọn
-├── anilist_enriched.jsonl   # Cache enrichment (nếu có)
-├── .env.example
-├── docker-compose.yml
-├── package.json
-├── package-lock.json
-├── tsconfig.base.json
-├── QUICKSTART_VI.md
-└── README.md
+│   └── run.ts               # Benchmark 6 kịch bản synthetic
+├── tests/                   # Unit & integration tests
+├── anilist_enrich.mjs       # Tool batch enrich từ AniList GraphQL
+├── docker-compose.yml       # PostgreSQL 17 container
+├── .env.example             # Mẫu biến môi trường
+└── package.json             # npm workspaces & scripts
 ```
-
-## 5. Dataset
-
-Catalogue gốc có 12.156 anime. Metadata bao gồm tên, thể loại, chủ đề, synopsis, studio, rating, visual tags và các trường franchise tùy độ phủ dữ liệu.
-
-AniList GraphQL hỗ trợ bổ sung metadata và quan hệ tác phẩm. Dataset hiện chưa có độ phủ đồng đều: visual tags không phải lúc nào cũng đại diện cho artstyle, và franchise chain có thể thiếu quan hệ. Không nên xem metadata thiếu là bằng chứng một anime không có nội dung cụ thể.
-
-Enrichment là công việc riêng, không phải bước cài đặt. Nếu cần làm giàu dữ liệu, giữ bản sao CSV gốc và kiểm tra schema đầu ra trước khi thay file `data/anime.csv`. Tuân thủ điều khoản API và quyền phân phối dữ liệu, ảnh, trailer của từng nguồn.
-
-## 6. Kiểm thử và benchmark
-
-```bash
-npm run typecheck
-npm test
-npm run build
-```
-
-Benchmark mặc định:
-
-```bash
-npm run benchmark
-```
-
-Windows PowerShell (10 seed, 30 lượt):
-
-```powershell
-$env:SEEDS='10'; $env:STEPS='30'; npm run benchmark
-```
-
-macOS / Linux:
-
-```bash
-SEEDS=10 STEPS=30 npm run benchmark
-```
-
-Kết quả dự kiến nằm tại `benchmarks/results/sequential.csv`. Benchmark gồm sáu kịch bản mô phỏng thuộc ba mode, ghi lại từng anime và phản hồi synthetic. Đây không phải nghiên cứu người dùng thật hay bằng chứng chất lượng production.
-
-Nên kiểm thử thêm onboarding → swipe → refresh → undo → watchlist → library, franchise gate, mobile UI và độ trễ dưới tải đồng thời.
-
-## 7. Troubleshooting
-
-| Lỗi | Cách xử lý |
-|---|---|
-| `npm is not recognized` | Cài Node.js, mở lại terminal |
-| `running scripts is disabled` | Dùng `npm.cmd` thay `npm` trong PowerShell |
-| `docker is not recognized` | Cài Docker Desktop và mở lại terminal |
-| `Cannot connect to Docker daemon` | Khởi động Docker Desktop |
-| `SASL: client password must be a string` | Kiểm tra `.env` ở root và `DATABASE_URL` |
-| `ECONNREFUSED 127.0.0.1:5432` | Kiểm tra PostgreSQL và cổng database |
-| `relation anime does not exist` | Chạy `npm run db:init` |
-| `Engine initialized: 0` | Import dataset rồi restart API |
-| `Cannot find module` | Chạy `npm ci` tại root |
-| `EADDRINUSE` | Cổng đã được sử dụng; đóng instance cũ hoặc đổi cấu hình đồng bộ |
-| `Failed to fetch` | Kiểm tra API health, terminal backend, `WEB_ORIGIN` và `VITE_API_URL` nếu được cấu hình |
-| `EAI_AGAIN` | Kiểm tra mạng hoặc DNS |
-
-### Kiểm tra database
-
-```bash
-docker compose ps
-docker compose logs postgres
-```
-
-Nếu dùng Node.js 22+, kiểm tra `.env` mà không in mật khẩu:
-
-```bash
-node --env-file=.env -e "const s=process.env.DATABASE_URL; console.log({loaded:!!s,hasPassword:s?!!new URL(s).password:false})"
-```
-
-Cả hai giá trị nên là `true` với cấu hình local mặc định. Nếu vẫn lỗi, gửi log terminal backend và lệnh đã chạy, che thông tin bí mật trước khi chia sẻ.
-
-## 8. Giới hạn và roadmap
-
-- Anonymous bearer session lưu token trong trình duyệt, không phải hệ thống tài khoản email/mật khẩu; chưa có account recovery.
-- Engine dựng vector trong bộ nhớ Node.js; chưa xác nhận hiệu năng production dưới tải đồng thời.
-- Franchise, visual metadata, trailer và giải thích đề xuất còn phụ thuộc chất lượng dữ liệu.
-- Cần mở rộng unit tests, parity tests và end-to-end tests.
-- Content Boundaries, multi-source enrichment, authentication đầy đủ và cloud deployment là hướng nâng cấp, không phải tính năng đã hoàn thiện.
-- Trước khi public cần kiểm tra access control, rate limiting, CORS, backup, monitoring và quyền sử dụng dữ liệu.
-
-### Lịch sử phát triển
-
-| Phiên bản | Trọng tâm |
-|---|---|
-| 2.0 | Full-stack TypeScript rebuild |
-| 2.1 | Swipe UX và Vibe Radar |
-| 2.2 | AniList franchise, trailer, taste expansion |
-| 2.3 | Mode-specific onboarding, Auto-Pivot, Library |
-| 2.4 | Full Detail, recommendation quality, Pick 1 Tonight |
-| 2.5 | Franchise gate, three-channel taste, Radar và Curator upgrade |
 
 ---
 
-**AniMatch** — A personalized anime discovery project built with React, TypeScript, Fastify and PostgreSQL.
+## 6. Dataset & Scripts
+
+| Lệnh | Công dụng |
+| --- | --- |
+| `npm run dev` | Chạy đồng thời API (`3001`) và Web (`5173`) |
+| `npm run build` | Build production toàn bộ `@animatch/engine`, `@animatch/api`, `@animatch/web` |
+| `npm run typecheck` | Kiểm tra TypeScript cho cả 3 workspace |
+| `npm run db:init` | Khởi tạo / cập nhật bảng PostgreSQL |
+| `npm run db:import` | Import `data/anime_visual_enriched.csv` (hoặc truyền đường dẫn CSV khác) |
+| `npm run hentai:fetch` | Tải dữ liệu Hentai/Erotica về `data/hentai.csv` |
+| `npm run hentai:import` | Nạp `data/hentai.csv` vào PostgreSQL |
+| `npm run benchmark` | Chạy benchmark và xuất kết quả ra `benchmarks/results/` |
+
+---
+
+## 7. Kiểm thử & Benchmark
+
+Kiểm tra typecheck, build và chạy toàn bộ bộ test (32 test cases):
+
+```bash
+npm run typecheck
+npm run build
+npx tsx --tsconfig tsconfig.base.json --test tests/*.test.ts
+```
+
+Chạy benchmark mô phỏng:
+
+```powershell
+# Windows PowerShell (10 seeds, 30 lượt)
+$env:SEEDS='10'; $env:STEPS='30'; npm run benchmark
+```
+
+```bash
+# macOS / Linux
+SEEDS=10 STEPS=30 npm run benchmark
+```
+
+---
+
+## 8. Troubleshooting
+
+| Lỗi thường gặp | Nguyên nhân & Cách xử lý |
+| --- | --- |
+| `npm is not recognized` | Chưa cài Node.js 22+ hoặc chưa mở lại terminal sau khi cài. |
+| `running scripts is disabled` (PowerShell) | Chạy `npm.cmd` thay `npm`, hoặc `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. |
+| `Cannot connect to Docker daemon` | Mở **Docker Desktop** và đợi khởi động xong rồi chạy lại `docker compose up -d`. |
+| `ECONNREFUSED 127.0.0.1:5432` | PostgreSQL chưa chạy; kiểm tra bằng `docker compose ps`. |
+| `SASL: client password must be a string` | Chưa tạo file `.env` từ `.env.example` hoặc sai `DATABASE_URL`. |
+| `relation anime does not exist` | Chưa chạy `npm run db:init`. |
+| `Engine initialized: 0` | Chưa chạy `npm run db:import` hoặc cần restart `npm run dev` sau khi import. |
+| `EADDRINUSE` (cổng 3001 hoặc 5173) | Có tiến trình cũ đang chiếm cổng; đóng terminal cũ hoặc kill process đang nghe cổng đó. |
+| `hentai:fetch` báo `fetch failed` | Kiểm tra mạng/VPN; script đã ép IPv4 và có fallback `-- --source=anilist`. |
+
+### Lịch sử phiên bản
+
+| Phiên bản | Trọng tâm |
+| --- | --- |
+| **2.0** | Full-stack TypeScript rebuild (React, Fastify, PostgreSQL) |
+| **2.1** | Swipe UX & Vibe Radar |
+| **2.2** | AniList franchise gate, YouTube trailer, taste expansion |
+| **2.3** | Mode-specific onboarding, Auto-Pivot, Library |
+| **2.4** | Full Detail sheet, recommendation quality, Pick 1 Tonight |
+| **2.5** | Franchise ancestry, three-channel taste, Radar & Curator upgrade |
+| **2.6** | SigLIP mean-centering & math fixes, enriched themes, NSFW Mode (18+), strict sequel unlock gate, seeded cold-start randomization, HD card sizing & startup auto-retry |
+
+---
+
+**AniMatch 2.6** — Built with React, TypeScript, Fastify and PostgreSQL.
