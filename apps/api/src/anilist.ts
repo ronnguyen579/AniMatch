@@ -8,8 +8,9 @@ export type GraphResult = { relations:Map<number,Relation[]>; verified:Set<numbe
 const TTL_DAYS=7;
 const requestTimeout=6500;
 const validRelation=(v:unknown):v is Relation=>!!v&&typeof v==='object'&&typeof (v as Relation).relationType==='string';
+export const isPrerequisiteRelation=(relationType:string)=>relationType==='PREQUEL'||relationType==='PARENT';
 export function missingPrequels(relations:Relation[],watched:Set<number>):Relation[]{
- return relations.filter(r=>r.relationType==='PREQUEL' && (!r.idMal || !watched.has(r.idMal)));
+ return relations.filter(r=>isPrerequisiteRelation(r.relationType) && (!r.idMal || !watched.has(r.idMal)));
 }
 async function anilistBatch(ids:number[]):Promise<Map<number,Relation[]>>{
  if(!ids.length)return new Map();

@@ -12,7 +12,8 @@ async function fetchJikan(id:number,original:string):Promise<Media>{
   try{response=await fetch(`https://api.jikan.moe/v4/anime/${id}`,{signal:controller.signal,headers:{Accept:'application/json'}})}finally{clearTimeout(timeout)}
   if(!response.ok)return baseline;
   const payload=await response.json() as any;const data=payload?.data;
-  const image=data?.images?.webp?.large_image_url||data?.images?.jpg?.large_image_url||original;
+  const isAniListLarge=/^https:\/\/s\d+\.anilist\.co\/.*\/cover\/large\//i.test(original);
+  const image=isAniListLarge?original:(data?.images?.jpg?.large_image_url||data?.images?.webp?.large_image_url||original);
   const validImage=typeof image==='string'&&/^https:\/\//.test(image)?image:original;
   return {imageUrl:validImage,trailerYoutubeId:mediaId(data?.trailer?.youtube_id),trailerTitle:null,trailerSource:mediaId(data?.trailer?.youtube_id)?'Jikan':null,source:'Jikan / MyAnimeList',imageQuality:'large source variant; Full HD not guaranteed'};
  }catch{return baseline}

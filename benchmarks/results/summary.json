@@ -1,0 +1,69 @@
+{
+  "source": "data/anime_enriched.csv",
+  "animeCount": 12156,
+  "visualEmbeddings": 0,
+  "seeds": 2,
+  "steps": 16,
+  "scenarios": {
+    "eye_stable": {
+      "turns": 32,
+      "likeRate": 0.844,
+      "preShiftLikeRate": 0.875,
+      "postShiftLikeRate": 0.813,
+      "meanILD": 0.849,
+      "visualCoverage": 1,
+      "meanScore": 7.77,
+      "franchiseViolations": 0
+    },
+    "eye_shift": {
+      "turns": 32,
+      "likeRate": 0.5,
+      "preShiftLikeRate": 0.875,
+      "postShiftLikeRate": 0.125,
+      "meanILD": 0.855,
+      "visualCoverage": 1,
+      "meanScore": 7.76,
+      "franchiseViolations": 0
+    },
+    "content_stable": {
+      "turns": 32,
+      "likeRate": 0.875,
+      "preShiftLikeRate": 0.938,
+      "postShiftLikeRate": 0.813,
+      "meanILD": 0.675,
+      "visualCoverage": 1,
+      "meanScore": 8.12,
+      "franchiseViolations": 0
+    },
+    "content_shift": {
+      "turns": 32,
+      "likeRate": 0.563,
+      "preShiftLikeRate": 0.938,
+      "postShiftLikeRate": 0.188,
+      "meanILD": 0.718,
+      "visualCoverage": 1,
+      "meanScore": 7.98,
+      "franchiseViolations": 0
+    },
+    "lapsed_stable": {
+      "turns": 32,
+      "likeRate": 0.875,
+      "preShiftLikeRate": 0.938,
+      "postShiftLikeRate": 0.813,
+      "meanILD": 0.746,
+      "visualCoverage": 1,
+      "meanScore": 8.2,
+      "franchiseViolations": 0
+    },
+    "lapsed_shift": {
+      "turns": 32,
+      "likeRate": 0.625,
+      "preShiftLikeRate": 0.938,
+      "postShiftLikeRate": 0.313,
+      "meanILD": 0.794,
+      "visualCoverage": 1,
+      "meanScore": 8.15,
+      "franchiseViolations": 0
+    }
+  }
+}
