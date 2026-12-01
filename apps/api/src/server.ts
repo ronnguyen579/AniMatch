@@ -1,4 +1,4 @@
-import { isVisualStyleTag, getAnimeVisualStyles, isNsfwAnime, isNsfwTag } from '@animatch/shared';
+import { isVisualStyleTag, getAnimeVisualStyles, isHentaiAnime, isNsfwAnime, isNsfwTag, normalizeAnimeType } from '@animatch/shared';
 import dotenv from 'dotenv';
 dotenv.config({path:fileURLToPath(new URL('../../../.env',import.meta.url))});
 import Fastify from 'fastify';
@@ -9,11 +9,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AniMatchEngine, bayesianQuality, computeTasteSignals, MODE_WEIGHTS } from '@animatch/engine';
 import {buildTitleIndex,datasetMissing,sequelHint,titlePrerequisites} from './franchiseGate.js';
-import type { Anime, Profile, Action } from '@animatch/shared';
+import type { Anime, Profile, Action, YomiAction, YomiFormat, YomiReview } from '@animatch/shared';
 import { z } from 'zod';
 import { getAnimeMedia } from './media.js';
 import { fetchFranchiseRelations, isPrerequisiteRelation, missingPrequels, type Relation } from './anilist.js';
 import { loadVisualEmbeddingsFromDisk } from './visualEmbeddings.js';
+import { buildCatalogOptions, queryCatalog } from './catalog.js';
+import { buildYomiBridge, extractAnimeTasteDna } from './musubi.js';
+import { buildOtoBridge, type DomainFeedbackRow } from './oto.js';
+import { buildPlayBridge } from './play.js';
+import { buildTabiBridge } from './tabi.js';
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL, max:10});
 const app=Fastify({logger:true,bodyLimit:1024*128});
 await app.register(cors,{origin:process.env.WEB_ORIGIN?.split(',')??['http://localhost:5173']});
@@ -24,9 +29,12 @@ const feedbackBody=z.object({animeId:z.number().int().positive(),action:z.enum([
 const recomQuery=z.object({size:z.coerce.number().int().min(1).max(24).default(8),lambda:z.coerce.number().min(0).max(1).default(.75)});
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const upgradeMalImage=(url?:string|null)=>url?url.replace(/^https:\/\/(?:cdn\.)?myanimelist\.net(\/images\/anime\/\d+\/\d+)t?\.(jpg|webp)$/i,'https://cdn.myanimelist.net$1l.$2'):'';
-const rowAnime=(r:any):Anime=>({id:r.id,title:r.title,titleEnglish:r.title_english,type:r.type,year:r.year,score:r.score,scoredBy:r.scored_by??null,popularity:r.popularity,episodes:r.episodes,status:r.status||'',airedFrom:r.aired_from?String(r.aired_from instanceof Date?r.aired_from.toISOString().slice(0,10):r.aired_from).slice(0,10):null,genres:r.genres||[],themes:r.themes||[],demographics:r.demographics||[],studios:r.studios||[],synopsis:r.synopsis,imageUrl:upgradeMalImage(r.image_url),bannerUrl:r.banner_url||'',artstyles:r.artstyle_tags||[],visualTags:r.visual_tags||[],visualPalette:r.visual_palette||[],entryId:r.entry_id,prereqId:r.prereq_id,franchiseIds:Array.isArray(r.franchise_ids)?r.franchise_ids:[]});
-// Apply the tiny backward-compatible beta migration even if the user skipped db:init.
-// A missing profiles.mode column otherwise makes POST /api/profile fail with HTTP 500.
+const rowAnime=(r:any):Anime=>({id:r.id,title:r.title,titleEnglish:r.title_english,type:normalizeAnimeType(r.type),year:r.year,score:r.score,scoredBy:r.scored_by??null,popularity:r.popularity,episodes:r.episodes,status:r.status||'',airedFrom:r.aired_from?String(r.aired_from instanceof Date?r.aired_from.toISOString().slice(0,10):r.aired_from).slice(0,10):null,genres:r.genres||[],themes:r.themes||[],demographics:r.demographics||[],studios:r.studios||[],synopsis:r.synopsis,imageUrl:upgradeMalImage(r.image_url),bannerUrl:r.banner_url||'',artstyles:r.artstyle_tags||[],visualTags:r.visual_tags||[],visualPalette:r.visual_palette||[],entryId:r.entry_id,prereqId:r.prereq_id,franchiseIds:Array.isArray(r.franchise_ids)?r.franchise_ids:[]});
+// Apply base schema + backward-compatible migrations automatically so fresh PostgreSQL containers never crash with 42P01.
+const schemaSqlPath=fileURLToPath(new URL('../../../database/schema.sql',import.meta.url));
+if(existsSync(schemaSqlPath)){
+ await db.query(readFileSync(schemaSqlPath,'utf8'));
+}
 await db.query("ALTER TABLE IF EXISTS anime ADD COLUMN IF NOT EXISTS episodes INTEGER");
 await db.query("ALTER TABLE IF EXISTS anime ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT ''");
 await db.query("ALTER TABLE IF EXISTS anime ADD COLUMN IF NOT EXISTS aired_from DATE");
@@ -45,8 +53,15 @@ await db.query("ALTER TABLE IF EXISTS anime ADD COLUMN IF NOT EXISTS demographic
 await db.query("CREATE TABLE IF NOT EXISTS anilist_relation_cache (anime_id INTEGER PRIMARY KEY REFERENCES anime(id) ON DELETE CASCADE, relations JSONB NOT NULL DEFAULT '[]'::jsonb, fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
 await db.query("CREATE TABLE IF NOT EXISTS external_watched (profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, mal_id INTEGER NOT NULL CHECK (mal_id>0), title TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(profile_id,mal_id))");
 await db.query("CREATE TABLE IF NOT EXISTS anime_media_cache (anime_id INTEGER PRIMARY KEY REFERENCES anime(id) ON DELETE CASCADE, payload JSONB NOT NULL, fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_yomi_cache (cache_key TEXT PRIMARY KEY, payload JSONB NOT NULL, fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_yomi_feedback (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, yomi_id INTEGER NOT NULL CHECK (yomi_id > 0), action TEXT NOT NULL CHECK (action IN ('want','pass','read')), format TEXT NOT NULL DEFAULT 'MANGA', title TEXT NOT NULL DEFAULT '', genres TEXT[] NOT NULL DEFAULT '{}', themes TEXT[] NOT NULL DEFAULT '{}', image_url TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_yomi_reviews (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, yomi_id INTEGER NOT NULL CHECK (yomi_id > 0), author_name TEXT NOT NULL DEFAULT 'Reader', score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 100), summary TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_domain_feedback (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, domain TEXT NOT NULL CHECK (domain IN ('oto','play','tabi')), item_id TEXT NOT NULL, action TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', tags TEXT[] NOT NULL DEFAULT '{}', meta JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
 const rows=await db.query('SELECT * FROM anime ORDER BY id');
 const catalog=rows.rows.map(rowAnime);
+if(catalog.length===0){
+ app.log.warn('Bảng anime đang trống! Hãy chạy "npm run db:import" và "npm run hentai:import" để nạp dữ liệu.');
+}
 const engine=new AniMatchEngine(catalog);
 const titleIndex=buildTitleIndex(catalog);
 // Hydrate local AniList franchise graph from anilist_enriched.jsonl + PostgreSQL cache
@@ -103,26 +118,18 @@ app.setErrorHandler((error, request, reply) => {
  reply.status(status).send({error:status===500?'AniMatch backend encountered an error':(e?.message||'Request error'),path:request.url,code:e?.code||'SERVER_ERROR'});
 });
 
+// Cache OPTIONS at boot so onboarding and Discover never recompute tag stats per request.
+const optionsPayload=buildCatalogOptions(catalog);
+const nsfwOnlyThemeSet=new Set(optionsPayload.nsfwThemes);
 const filterNsfwTags=(xs:string[],allow:boolean)=>allow?xs:xs.filter(g=>!isNsfwTag(g));
-app.post('/api/profile',async(req,reply)=>{try{const body=profileBody.parse(req.body||{});const nsfw=Boolean(body.nsfwEnabled);const safeGenres=filterNsfwTags(body.genres,nsfw);const safePast=filterNsfwTags(body.pastGenres,nsfw);const safeExplore=filterNsfwTags(body.exploreGenres,nsfw);const safeArtstyles=[...new Set(body.artstyles.filter(isVisualStyleTag))];const id=randomUUID();const token=randomBytes(32).toString('hex');const client=await db.connect();try{await client.query('BEGIN');await client.query('INSERT INTO profiles (id,token_hash,display_name,mode,genres,themes,demographics,artstyles,length_preference,past_genres,explore_genres,nsfw_enabled) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[id,hash(token),body.displayName,body.mode,safeGenres,body.themes,body.demographics,safeArtstyles,body.lengthPreference,safePast,safeExplore,nsfw]);if(body.mode==='lapsed')for(const animeId of [...new Set(body.watchedAnimeIds??[])])if(engine.byId.has(animeId))await client.query('INSERT INTO interactions(profile_id,anime_id,action,source) VALUES ($1,$2,$3,$4)',[id,animeId,'watched','onboarding']);await client.query('COMMIT')}catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}reply.code(201).send({token,profile:{id,...body,genres:safeGenres,pastGenres:safePast,exploreGenres:safeExplore,artstyles:safeArtstyles,nsfwEnabled:nsfw}})}catch(e){if(!err(reply,e))throw e}});
+const filterNsfwThemes=(xs:string[],allow:boolean)=>allow?xs:xs.filter(t=>!isNsfwTag(t)&&!nsfwOnlyThemeSet.has(t));
+app.post('/api/profile',async(req,reply)=>{try{const body=profileBody.parse(req.body||{});const nsfw=Boolean(body.nsfwEnabled);const safeGenres=filterNsfwTags(body.genres,nsfw);const safeThemes=filterNsfwThemes(body.themes,nsfw);const safePast=filterNsfwTags(body.pastGenres,nsfw);const safeExplore=filterNsfwTags(body.exploreGenres,nsfw);const safeArtstyles=[...new Set(body.artstyles.filter(isVisualStyleTag))];const id=randomUUID();const token=randomBytes(32).toString('hex');const client=await db.connect();try{await client.query('BEGIN');await client.query('INSERT INTO profiles (id,token_hash,display_name,mode,genres,themes,demographics,artstyles,length_preference,past_genres,explore_genres,nsfw_enabled) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[id,hash(token),body.displayName,body.mode,safeGenres,safeThemes,body.demographics,safeArtstyles,body.lengthPreference,safePast,safeExplore,nsfw]);if(body.mode==='lapsed')for(const animeId of [...new Set(body.watchedAnimeIds??[])])if(engine.byId.has(animeId))await client.query('INSERT INTO interactions(profile_id,anime_id,action,source) VALUES ($1,$2,$3,$4)',[id,animeId,'watched','onboarding']);await client.query('DELETE FROM musubi_yomi_cache');await client.query('COMMIT')}catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}reply.code(201).send({token,profile:{id,...body,genres:safeGenres,themes:safeThemes,pastGenres:safePast,exploreGenres:safeExplore,artstyles:safeArtstyles,nsfwEnabled:nsfw}})}catch(e){if(!err(reply,e))throw e}});
 app.get('/api/profile',async(req)=>({profile:getProfile(req),history:await history(getProfile(req).id)}));
-app.put('/api/profile',async(req,reply)=>{try{const body=profileBody.parse(req.body);const nsfw=Boolean(body.nsfwEnabled);const safeGenres=filterNsfwTags(body.genres,nsfw);const safePast=filterNsfwTags(body.pastGenres,nsfw);const safeExplore=filterNsfwTags(body.exploreGenres,nsfw);const safeArtstyles=[...new Set(body.artstyles.filter(isVisualStyleTag))];const p=getProfile(req);await db.query('UPDATE profiles SET display_name=$1,mode=$2,genres=$3,themes=$4,demographics=$5,artstyles=$6,length_preference=$7,past_genres=$8,explore_genres=$9,nsfw_enabled=$10,updated_at=now() WHERE id=$11',[body.displayName,body.mode,safeGenres,body.themes,body.demographics,safeArtstyles,body.lengthPreference,safePast,safeExplore,nsfw,p.id]);return {profile:{...p,...body,genres:safeGenres,pastGenres:safePast,exploreGenres:safeExplore,artstyles:safeArtstyles,nsfwEnabled:nsfw}}}catch(e){if(!err(reply,e))throw e}});
-const visualCounts=new Map<string,number>();for(const a of catalog)for(const tag of new Set(getAnimeVisualStyles(a)))visualCounts.set(tag,(visualCounts.get(tag)??0)+1);
-const meaningfulVisual=isVisualStyleTag;
-const artstyleOptions=[...visualCounts].filter(([tag,n])=>n>=10&&meaningfulVisual(tag)).map(([tag])=>tag).sort();
-// Cache OPTIONS at boot so onboarding never recomputes data on each request.
-// Defensively ignore malformed legacy rows and keep this endpoint database-free.
-const listTags=(key:'genres'|'themes') => [...new Set(catalog.flatMap(a => Array.isArray(a[key]) ? a[key].filter((x):x is string=>typeof x==='string') : []))].sort();
-const safeTags=(xs:string[])=>xs.filter(g=>!isNsfwTag(g));
-const allGenres=listTags('genres');
-const nsfwGenres=allGenres.filter(isNsfwTag);
-const nsfwCount=catalog.filter(isNsfwAnime).length;
-const demographicsOptions=safeTags([...new Set(catalog.flatMap(a=>a.demographics))]).sort();
-const optionsPayload={genres:safeTags(allGenres),nsfwGenres,nsfwCount,themes:safeTags(listTags('themes')),demographics:demographicsOptions,artstyles:artstyleOptions,artstyleCount:artstyleOptions.length};
+app.put('/api/profile',async(req,reply)=>{try{const body=profileBody.parse(req.body);const nsfw=Boolean(body.nsfwEnabled);const safeGenres=filterNsfwTags(body.genres,nsfw);const safeThemes=filterNsfwThemes(body.themes,nsfw);const safePast=filterNsfwTags(body.pastGenres,nsfw);const safeExplore=filterNsfwTags(body.exploreGenres,nsfw);const safeArtstyles=[...new Set(body.artstyles.filter(isVisualStyleTag))];const p=getProfile(req);await db.query('UPDATE profiles SET display_name=$1,mode=$2,genres=$3,themes=$4,demographics=$5,artstyles=$6,length_preference=$7,past_genres=$8,explore_genres=$9,nsfw_enabled=$10,updated_at=now() WHERE id=$11',[body.displayName,body.mode,safeGenres,safeThemes,body.demographics,safeArtstyles,body.lengthPreference,safePast,safeExplore,nsfw,p.id]);return {profile:{...p,...body,genres:safeGenres,themes:safeThemes,pastGenres:safePast,exploreGenres:safeExplore,artstyles:safeArtstyles,nsfwEnabled:nsfw}}}catch(e){if(!err(reply,e))throw e}});
 app.get('/api/options',async()=>optionsPayload);
 app.get('/api/onboarding/anime',async(req,reply)=>{const q=z.object({q:z.string().trim().max(90).default('')}).safeParse(req.query);if(!q.success)return reply.code(400).send({error:'Invalid search'});if(q.data.q.length<2)return {items:[]};const text=q.data.q.toLowerCase();return {items:catalog.filter(a=>!isNsfwAnime(a)&&(a.title+' '+a.titleEnglish).toLowerCase().includes(text)&&a.airedFrom&&a.airedFrom<=new Date().toISOString().slice(0,10)&&!/not yet aired|upcoming/i.test(a.status)).slice(0,14).map(a=>({id:a.id,title:a.title,year:a.year,imageUrl:a.imageUrl,genres:a.genres}))}});
 
-app.get('/api/anime',async(req,reply)=>{const q=z.object({q:z.string().max(120).default(''),genre:z.string().default(''),limit:z.coerce.number().int().min(1).max(100).default(30),page:z.coerce.number().int().min(1).default(1)}).safeParse(req.query);if(!q.success)return reply.code(400).send({error:'Invalid query'});const p=getProfile(req);const s=q.data;let list=p.nsfwEnabled?catalog:catalog.filter(a=>!isNsfwAnime(a));if(s.q)list=list.filter(a=>(a.title+' '+a.titleEnglish).toLowerCase().includes(s.q.toLowerCase()));if(s.genre)list=list.filter(a=>a.genres.includes(s.genre));return {total:list.length,items:list.slice((s.page-1)*s.limit,s.page*s.limit)}});
+app.get('/api/anime',async(req,reply)=>{const q=z.object({q:z.string().max(120).default(''),genre:z.string().max(70).default(''),theme:z.string().max(70).default(''),demographic:z.string().max(70).default(''),type:z.string().max(30).default(''),year:z.string().max(20).default(''),sort:z.enum(['default','score','popular','newest','title']).default('default'),limit:z.coerce.number().int().min(1).max(100).default(30),page:z.coerce.number().int().min(1).default(1)}).safeParse(req.query);if(!q.success)return reply.code(400).send({error:'Invalid query'});const p=getProfile(req);return queryCatalog(catalog,q.data,Boolean(p.nsfwEnabled))});
 app.get('/api/vibe',async(req)=>{
  const p=getProfile(req),h=await history(p.id);const latest=new Map<number,typeof h[number]>();for(const item of h){latest.delete(item.animeId);latest.set(item.animeId,item)}
  const positive=new Map<string,number>(), negative=new Map<string,number>(),watchedG=new Map<string,number>();
@@ -149,11 +156,14 @@ app.get('/api/vibe',async(req)=>{
 app.get('/api/anime/:id/media',async(req,reply)=>{
  const id=Number((req.params as any).id),anime=engine.byId.get(id);
  if(!anime)return reply.code(404).send({error:'Anime not found'});
+ if(isHentaiAnime(anime)){
+  return {imageUrl:anime.imageUrl,trailerYoutubeId:null,trailerTitle:null,trailerSource:null,streamingLinks:[],source:'dataset',imageQuality:'standard'};
+ }
  const rows=await db.query("SELECT payload FROM anime_media_cache WHERE anime_id=$1 AND fetched_at > now() - interval '14 days'",[id]);
- if(rows.rowCount && rows.rows[0]?.payload && (!process.env.YOUTUBE_API_KEY?.trim() || rows.rows[0].payload.trailerSource==='YouTube search #1'))return rows.rows[0].payload;
+ if(rows.rowCount && rows.rows[0]?.payload && Array.isArray(rows.rows[0].payload.streamingLinks) && (!process.env.YOUTUBE_API_KEY?.trim() || rows.rows[0].payload.trailerSource==='YouTube search #1'))return rows.rows[0].payload;
  const media=await getAnimeMedia(id,anime.imageUrl,anime.titleEnglish||anime.title,anime.year);
  // Persist successful metadata so quota usage does not grow with number of users.
- if((media.trailerYoutubeId||media.source!=='dataset')&&(!process.env.YOUTUBE_API_KEY?.trim()||media.trailerSource==='YouTube search #1'))await db.query('INSERT INTO anime_media_cache (anime_id,payload,fetched_at) VALUES ($1,$2::jsonb,now()) ON CONFLICT (anime_id) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at',[id,JSON.stringify(media)]);
+ if((media.trailerYoutubeId||media.source!=='dataset'||media.streamingLinks.length>0)&&(!process.env.YOUTUBE_API_KEY?.trim()||media.trailerSource==='YouTube search #1'))await db.query('INSERT INTO anime_media_cache (anime_id,payload,fetched_at) VALUES ($1,$2::jsonb,now()) ON CONFLICT (anime_id) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at',[id,JSON.stringify(media)]);
  return media;
 });
 app.get('/api/anime/:id',async(req,reply)=>{const id=Number((req.params as any).id);const item=engine.byId.get(id);const p=getProfile(req);if(!item||(!p.nsfwEnabled&&isNsfwAnime(item)))return reply.code(404).send({error:'Anime not found'});return item});
@@ -319,6 +329,128 @@ app.post('/api/library/:id/transition',async(req,reply)=>{
 });
 app.post('/api/watchlist/:id',async(req,reply)=>{const id=Number((req.params as any).id);if(!engine.byId.has(id))return reply.code(404).send({error:'Not found'});await db.query('INSERT INTO watchlist (profile_id,anime_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',[getProfile(req).id,id]);return {ok:true}});
 app.delete('/api/watchlist/:id',async(req)=>{await db.query('DELETE FROM watchlist WHERE profile_id=$1 AND anime_id=$2',[getProfile(req).id,Number((req.params as any).id)]);return {ok:true}});
+app.get('/api/musubi/yomi',async(req)=>{
+ const p=getProfile(req),h=await history(p.id);
+ const forceRefresh=String((req.query as any)?.refresh||'')==='1';
+ const dna=extractAnimeTasteDna(p,h,engine.byId);
+ // If the user has not swiped yet, borrow top 4 recommended anime as seed context for live demo.
+ if(dna.seedAnime.length===0){
+  const fallbackRecs=engine.recommend(p,h,{size:4,guard:true,nsfwEnabled:Boolean(p.nsfwEnabled),seed:p.id});
+  dna.seedAnime=fallbackRecs.map(r=>r.anime);
+ }
+ const [userYomiRes,allYomiRes,allAnimeRes,localRevRes]=await Promise.all([
+  db.query('SELECT id,profile_id,yomi_id,action,format,title,genres,themes,image_url FROM musubi_yomi_feedback WHERE profile_id=$1 ORDER BY id ASC',[p.id]),
+  db.query('SELECT id,profile_id,yomi_id,action,format,title,genres,themes,image_url FROM musubi_yomi_feedback ORDER BY id ASC LIMIT 5000'),
+  db.query('SELECT profile_id,anime_id,action FROM interactions ORDER BY id ASC LIMIT 20000'),
+  db.query('SELECT id,yomi_id,author_name,score,summary,created_at FROM musubi_yomi_reviews ORDER BY id DESC LIMIT 1000'),
+ ]);
+ const mapFb=(r:any)=>({id:Number(r.id),profileId:String(r.profile_id),yomiId:Number(r.yomi_id),action:r.action as YomiAction,format:(r.format||'MANGA') as YomiFormat,title:String(r.title||''),genres:Array.isArray(r.genres)?r.genres:[],themes:Array.isArray(r.themes)?r.themes:[],imageUrl:String(r.image_url||'')});
+ const localReviewsByYomi=new Map<number,YomiReview[]>();
+ for(const r of localRevRes.rows){
+  const yid=Number(r.yomi_id);
+  const list=localReviewsByYomi.get(yid)??[];
+  list.push({id:Number(r.id),author:String(r.author_name||'Reader'),score:Number(r.score),rating:1,ratingAmount:1,summary:String(r.summary||''),source:'Local',createdAt:r.created_at?new Date(r.created_at).toISOString().slice(0,10):undefined});
+  localReviewsByYomi.set(yid,list);
+ }
+ return buildYomiBridge(db,{
+  profile:p,
+  ...dna,
+  forceRefresh,
+  userYomiFeedback:userYomiRes.rows.map(mapFb),
+  allYomiFeedback:allYomiRes.rows.map(mapFb),
+  allAnimeInteractions:allAnimeRes.rows.map(r=>({profileId:String(r.profile_id),animeId:Number(r.anime_id),action:r.action as Action})),
+  localReviewsByYomi,
+ });
+});
+app.post('/api/musubi/yomi/feedback',async(req,reply)=>{
+ const body=z.object({
+  yomiId:z.number().int().positive(),
+  action:z.enum(['want','pass','read']),
+  format:z.enum(['MANGA','NOVEL','ONE_SHOT','OTHER']).default('MANGA'),
+  title:z.string().max(240).default(''),
+  genres:z.array(z.string().max(60)).max(20).default([]),
+  themes:z.array(z.string().max(60)).max(20).default([]),
+  imageUrl:z.string().max(500).default(''),
+ }).safeParse(req.body);
+ if(!body.success)return reply.code(400).send({error:'Invalid Yomi feedback'});
+ const p=getProfile(req);
+ const d=body.data;
+ const r=await db.query(
+  'INSERT INTO musubi_yomi_feedback(profile_id,yomi_id,action,format,title,genres,themes,image_url) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+  [p.id,d.yomiId,d.action,d.format,d.title,d.genres,d.themes,d.imageUrl],
+ );
+ return {ok:true,id:Number(r.rows[0].id)};
+});
+app.post('/api/musubi/yomi/undo',async(req)=>{
+ const p=getProfile(req);
+ const deleted=await db.query(
+  'DELETE FROM musubi_yomi_feedback WHERE id=(SELECT MAX(id) FROM musubi_yomi_feedback WHERE profile_id=$1) AND profile_id=$1 RETURNING yomi_id,action',
+  [p.id],
+ );
+ return {undone:deleted.rows[0]??null};
+});
+app.post('/api/musubi/yomi/reviews',async(req,reply)=>{
+ const body=z.object({
+  yomiId:z.number().int().positive(),
+  score:z.coerce.number().int().min(1).max(100),
+  summary:z.string().trim().min(6).max(1200),
+ }).safeParse(req.body);
+ if(!body.success)return reply.code(400).send({error:'Review cần điểm (1–100) và nội dung ít nhất 6 ký tự.'});
+ const p=getProfile(req);
+ const r=await db.query(
+  'INSERT INTO musubi_yomi_reviews(profile_id,yomi_id,author_name,score,summary) VALUES($1,$2,$3,$4,$5) RETURNING id,created_at',
+  [p.id,body.data.yomiId,p.displayName||'Reader',body.data.score,body.data.summary],
+ );
+ const review:YomiReview={
+  id:Number(r.rows[0].id),
+  author:p.displayName||'Reader',
+  score:body.data.score,
+  rating:1,
+  ratingAmount:1,
+  summary:body.data.summary,
+  source:'Local',
+  createdAt:new Date(r.rows[0].created_at).toISOString().slice(0,10),
+ };
+ return reply.code(201).send({ok:true,review});
+});
+const loadDomainFeedback=async(profileId:string,domain:'oto'|'play'|'tabi'):Promise<DomainFeedbackRow[]>=>{
+ const r=await db.query('SELECT item_id,action,title,tags,meta FROM musubi_domain_feedback WHERE profile_id=$1 AND domain=$2 ORDER BY id ASC',[profileId,domain]);
+ return r.rows.map(x=>({itemId:String(x.item_id),action:String(x.action),title:String(x.title||''),tags:Array.isArray(x.tags)?x.tags:[],meta:x.meta&&typeof x.meta==='object'?x.meta:{}}));
+};
+app.get('/api/musubi/oto',async(req)=>{
+ const p=getProfile(req),h=await history(p.id);
+ const dna=extractAnimeTasteDna(p,h,engine.byId);
+ const feedback=await loadDomainFeedback(p.id,'oto');
+ return buildOtoBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,feedback});
+});
+app.get('/api/musubi/play',async(req)=>{
+ const p=getProfile(req),h=await history(p.id);
+ const dna=extractAnimeTasteDna(p,h,engine.byId);
+ const feedback=await loadDomainFeedback(p.id,'play');
+ return buildPlayBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,nsfwEnabled:Boolean(p.nsfwEnabled),feedback});
+});
+app.get('/api/musubi/tabi',async(req)=>{
+ const p=getProfile(req),h=await history(p.id);
+ const dna=extractAnimeTasteDna(p,h,engine.byId);
+ const feedback=await loadDomainFeedback(p.id,'tabi');
+ return buildTabiBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,feedback});
+});
+app.post('/api/musubi/:domain/feedback',async(req,reply)=>{
+ const domain=(req.params as any).domain;
+ if(!['oto','play','tabi'].includes(domain))return reply.code(400).send({error:'Invalid domain'});
+ const body=z.object({itemId:z.string().min(1).max(120),action:z.string().min(1).max(30),title:z.string().max(240).default(''),tags:z.array(z.string().max(60)).max(20).default([]),meta:z.record(z.string(),z.string()).default({})}).safeParse(req.body);
+ if(!body.success)return reply.code(400).send({error:'Invalid feedback'});
+ const p=getProfile(req);
+ await db.query('INSERT INTO musubi_domain_feedback(profile_id,domain,item_id,action,title,tags,meta) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)',[p.id,domain,body.data.itemId,body.data.action,body.data.title,body.data.tags,JSON.stringify(body.data.meta)]);
+ return {ok:true};
+});
+app.post('/api/musubi/:domain/undo',async(req,reply)=>{
+ const domain=(req.params as any).domain;
+ if(!['oto','play','tabi'].includes(domain))return reply.code(400).send({error:'Invalid domain'});
+ const p=getProfile(req);
+ const r=await db.query('DELETE FROM musubi_domain_feedback WHERE id=(SELECT MAX(id) FROM musubi_domain_feedback WHERE profile_id=$1 AND domain=$2) AND profile_id=$1 AND domain=$2 RETURNING item_id,action',[p.id,domain]);
+ return {undone:r.rows[0]??null};
+});
 const port=Number(process.env.PORT||3001);
 const host=process.env.API_HOST||'127.0.0.1';
 try {

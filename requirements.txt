@@ -1,0 +1,18 @@
+# AniMatch Visual Metadata & Embedding Extraction (scripts/extract-visual-metadata.py)
+# Cài nhanh toàn bộ:
+#   pip install -r requirements.txt
+#
+# Nếu dùng GPU NVIDIA (CUDA 12.4) để chạy SigLIP (--mode full) nhanh hơn, cài torch bản CUDA trước:
+#   pip install --upgrade --force-reinstall torch --index-url https://download.pytorch.org/whl/cu124
+
+# --- Color & Lighting extraction (--mode color) ---
+pillow>=10.0.0
+numpy>=1.26.0
+requests>=2.31.0
+tqdm>=4.66.0
+
+# --- SigLIP Visual Embeddings (--mode full) ---
+torch>=2.2.0
+transformers>=4.40.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0

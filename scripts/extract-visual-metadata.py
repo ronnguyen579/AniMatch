@@ -177,6 +177,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=16, help="Concurrent image download/decode workers")
     ap.add_argument("--z-threshold", type=float, default=1.15, help="Z-score threshold for assigning style tags")
     ap.add_argument("--max-styles", type=int, default=3, help="Max zero-shot style tags per anime")
+    ap.add_argument("--merge-emb", action="store_true", help="Merge new embeddings into existing --emb-bin/--emb-meta instead of overwriting")
     args = ap.parse_args()
 
     in_path = Path(args.input)
@@ -356,21 +357,60 @@ def main() -> None:
 
         if all_embs:
             emb_matrix = np.stack(all_embs, axis=0).astype(np.float32)  # (N, D)
-            # Save float16 embeddings for AniMatch API
             emb_bin_path = Path(args.emb_bin)
             emb_meta_path = Path(args.emb_meta)
             emb_bin_path.parent.mkdir(parents=True, exist_ok=True)
-            emb_matrix.astype("<f2").tofile(emb_bin_path)
+
+            # Optional merge with existing float16 embeddings so running on a second CSV
+            # (e.g. data/hentai.csv) appends new IDs without wiping the main catalog embeddings,
+            # and calibrates Z-scores against the full combined catalog distribution.
+            cal_matrix = emb_matrix
+            save_ids = list(all_ids)
+            save_matrix = emb_matrix
+            if args.merge_emb and emb_bin_path.exists() and emb_meta_path.exists():
+                try:
+                    prev_meta = json.loads(emb_meta_path.read_text(encoding="utf-8"))
+                    prev_ids = prev_meta.get("ids", [])
+                    prev_dim = int(prev_meta.get("dim", 0))
+                    prev_dtype = "<f4" if prev_meta.get("dtype") == "float32" else "<f2"
+                    if prev_dim == int(emb_matrix.shape[1]) and prev_ids:
+                        raw = np.fromfile(emb_bin_path, dtype=prev_dtype)
+                        if raw.size >= len(prev_ids) * prev_dim:
+                            prev_mat = raw[: len(prev_ids) * prev_dim].reshape(len(prev_ids), prev_dim).astype(np.float32)
+                            id_to_pos = {int(mid): pos for pos, mid in enumerate(prev_ids)}
+                            merged_ids = [int(mid) for mid in prev_ids]
+                            merged_rows = [prev_mat[pos] for pos in range(len(prev_ids))]
+                            added_count = 0
+                            updated_count = 0
+                            for new_pos, mid in enumerate(all_ids):
+                                if mid in id_to_pos:
+                                    merged_rows[id_to_pos[mid]] = emb_matrix[new_pos]
+                                    updated_count += 1
+                                else:
+                                    id_to_pos[mid] = len(merged_ids)
+                                    merged_ids.append(mid)
+                                    merged_rows.append(emb_matrix[new_pos])
+                                    added_count += 1
+                            save_ids = merged_ids
+                            save_matrix = np.stack(merged_rows, axis=0).astype(np.float32)
+                            cal_matrix = save_matrix
+                            print(f"Merged embeddings: {len(prev_ids)} existing + {added_count} new ({updated_count} updated) = {len(save_ids)} total")
+                except Exception as exc:
+                    print(f"[WARN] Could not merge existing embeddings ({exc}); saving new batch only.", file=sys.stderr)
+
+            # Save float16 embeddings for AniMatch API
+            save_matrix.astype("<f2").tofile(emb_bin_path)
             emb_meta_path.write_text(
-                json.dumps({"ids": all_ids, "dim": int(emb_matrix.shape[1]), "dtype": "float16", "model": args.model}),
+                json.dumps({"ids": save_ids, "dim": int(save_matrix.shape[1]), "dtype": "float16", "model": args.model}),
                 encoding="utf-8",
             )
-            print(f"Saved {len(all_ids)} embeddings (dim={emb_matrix.shape[1]}) -> {emb_bin_path}")
+            print(f"Saved {len(save_ids)} embeddings (dim={save_matrix.shape[1]}) -> {emb_bin_path}")
 
-            # Z-score calibrated zero-shot style assignment across the catalog
+            # Z-score calibrated zero-shot style assignment across the catalog distribution
+            cal_sims = cal_matrix @ text_feats_np.T
+            mean = cal_sims.mean(axis=0, keepdims=True)
+            std = np.maximum(cal_sims.std(axis=0, keepdims=True), 1e-6)
             sims = emb_matrix @ text_feats_np.T  # (N, num_styles)
-            mean = sims.mean(axis=0, keepdims=True)
-            std = np.maximum(sims.std(axis=0, keepdims=True), 1e-6)
             zscores = (sims - mean) / std
             for row_pos, r_idx in enumerate(all_idx):
                 z = zscores[row_pos]

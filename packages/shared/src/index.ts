@@ -13,10 +13,257 @@ export interface Profile {id:string; displayName:string; mode:DiscoveryMode; gen
 export interface Interaction {id:number; animeId:number;action:Action;createdAt:string}
 export interface Recommendation { anime:Anime; relevance:number; contentScore:number; visualScore:number; explanation:string }
 
+export type StreamingLang = 'vi' | 'en' | 'ja' | 'other';
+export interface StreamingLink {
+ name:string;
+ url:string;
+ language:StreamingLang;
+ languageLabel:string;
+ vietsubLikely:boolean;
+ notes?:string|null;
+ color?:string|null;
+ source:'AniList'|'MyAnimeList';
+}
+export interface AnimeMedia {
+ imageUrl:string;
+ trailerYoutubeId:string|null;
+ trailerTitle:string|null;
+ trailerSource:string|null;
+ streamingLinks:StreamingLink[];
+ source:string;
+ imageQuality:string;
+}
+
+export type YomiFormat = 'MANGA' | 'NOVEL' | 'ONE_SHOT' | 'OTHER';
+export type YomiAction = 'want' | 'pass' | 'read';
+export type ReadingLang = 'ja' | 'en';
+export interface ReadingLink {
+ name:string;
+ url:string;
+ language:ReadingLang;
+ languageLabel:string;
+ notes?:string|null;
+ color?:string|null;
+ source:'AniList';
+}
+export interface YomiReview {
+ id:number;
+ author:string;
+ authorAvatar?:string|null;
+ score:number;
+ rating:number;
+ ratingAmount:number;
+ summary:string;
+ siteUrl?:string;
+ source:'AniList'|'Local';
+ createdAt?:string;
+}
+export interface YomiCfEvidence {
+ kind:'source'|'community-cf'|'user-knn'|'dna';
+ label:string;
+ detail:string;
+ weight?:number;
+}
+export interface YomiCfBreakdown {
+ method:'knowledge-graph'|'community-cf'|'user-knn'|'hybrid-cf';
+ methodLabel:string;
+ communityCfScore:number;
+ localKnnScore:number;
+ dnaAlignmentScore:number;
+ totalCommunityVotes:number;
+ localNeighborCount:number;
+ localAvgSimilarity:number;
+ evidence:YomiCfEvidence[];
+ detailedReason:string;
+}
+export interface YomiItem {
+ id:number;
+ title:string;
+ titleEnglish:string;
+ titleNative?:string;
+ format:YomiFormat;
+ formatLabel:string;
+ status:string;
+ chapters:number|null;
+ volumes:number|null;
+ year:number|null;
+ score:number|null;
+ popularity:number|null;
+ genres:string[];
+ themes:string[];
+ hook:string;
+ synopsis:string;
+ imageUrl:string;
+ bannerUrl?:string;
+ siteUrl:string;
+ matchScore:number;
+ bridgeKind:'source'|'community-cf'|'cold-start';
+ sourceAnimeId?:number;
+ sourceAnimeTitle?:string;
+ relationType?:string;
+ matchedTags:string[];
+ explanation:string;
+ cf:YomiCfBreakdown;
+ reviews:YomiReview[];
+ readingLinks:ReadingLink[];
+ isAdult?:boolean;
+}
+export interface YomiRadarAxis {
+ name:string;
+ score:number;
+ count:number;
+}
+export interface YomiBridgeResponse {
+ source:'anilist'|'cache'|'offline-fallback';
+ warning:string|null;
+ dna:{
+  topGenres:string[];
+  topThemes:string[];
+  topVisual:string[];
+  seedAnimeCount:number;
+  mode:DiscoveryMode;
+ };
+ localNeighborsCount:number;
+ feedbackStats:{
+  wants:number;
+  passes:number;
+  reads:number;
+  total:number;
+ };
+ yomiRadar:{
+  genres:YomiRadarAxis[];
+  themes:YomiRadarAxis[];
+  formats:YomiRadarAxis[];
+ };
+ deck:YomiItem[];
+ adaptations:YomiItem[];
+ coldStart:YomiItem[];
+ saved:Array<{
+  yomiId:number;
+  action:YomiAction;
+  title:string;
+  format:YomiFormat;
+  genres:string[];
+  themes:string[];
+  imageUrl?:string;
+ }>;
+}
+
+export type OtoAction = 'want' | 'pass' | 'listened';
+ export interface OtoTrack {
+ id:string;
+ title:string;
+ artist:string;
+ album:string;
+ year:number;
+ musicGenres:string[];
+ moods:string[];
+ era:string;
+ bpmFeel:string;
+ visualAffinities:string[];
+ animeDNAHints:string[];
+ culturalStory:string;
+ previewUrl:string|null;
+ artworkUrl:string;
+ appleMusicUrl?:string;
+ youtubeId?:string|null;
+ youtubeEmbedUrl?:string|null;
+ spotifySearchUrl:string;
+ youtubeMusicUrl:string;
+ matchScore:number;
+ matchedSignals:string[];
+ explanation:string;
+}
+export interface OtoBridgeResponse {
+ source:'itunes+vibe'|'vibe-catalog';
+ dna:{
+  topGenres:string[];
+  topThemes:string[];
+  topVisual:string[];
+  targetMoods:string[];
+  targetMusicGenres:string[];
+ };
+ feedbackStats:{wants:number;passes:number;listened:number;total:number};
+ radar:{genres:YomiRadarAxis[];moods:YomiRadarAxis[];eras:YomiRadarAxis[]};
+ deck:OtoTrack[];
+ allTracks:OtoTrack[];
+ saved:Array<{id:string;action:OtoAction;title:string;artist:string;musicGenres:string[]}>;
+}
+
+export type PlayAction = 'want' | 'pass' | 'played';
+export interface PlayVnItem {
+ id:string;
+ title:string;
+ titleOriginal?:string;
+ year:number|null;
+ score:number|null;
+ lengthLabel:string;
+ platforms:string[];
+ genres:string[];
+ themes:string[];
+ hook:string;
+ synopsis:string;
+ imageUrl:string;
+ screenshots:Array<{url:string;thumbnail:string}>;
+ vndbUrl:string;
+ storeUrl?:string;
+ matchScore:number;
+ matchedTags:string[];
+ explanation:string;
+}
+export interface PlayBridgeResponse {
+ source:'vndb'|'cache'|'offline-fallback';
+ warning:string|null;
+ dna:{topGenres:string[];topThemes:string[];topVisual:string[]};
+ feedbackStats:{wants:number;passes:number;played:number;total:number};
+ radar:{genres:YomiRadarAxis[];themes:YomiRadarAxis[];lengths:YomiRadarAxis[]};
+ deck:PlayVnItem[];
+ allItems:PlayVnItem[];
+ saved:Array<{id:string;action:PlayAction;title:string;lengthLabel:string;genres:string[]}>;
+}
+
+export type TabiAction = 'want' | 'pass' | 'visited';
+export interface TabiSpot {
+ id:string;
+ name:string;
+ nameJa:string;
+ prefecture:string;
+ region:string;
+ bestSeason:string;
+ atmosphere:string[];
+ culturalTags:string[];
+ visualAffinities:string[];
+ animeParallels:string[];
+ sceneConnection:{
+  animeTitle:string;
+  sceneDescription:string;
+  realLifeNote:string;
+ };
+ imageUrl:string|null;
+ hook:string;
+ culturalStory:string;
+ travelTip:string;
+ mapsUrl:string;
+ coordinates:{lat:number;lng:number};
+ matchScore:number;
+ matchedSignals:string[];
+ explanation:string;
+}
+export interface TabiBridgeResponse {
+ source:'curated-cultural-graph';
+ dna:{topGenres:string[];topThemes:string[];topVisual:string[]};
+ feedbackStats:{wants:number;passes:number;visited:number;total:number};
+ radar:{atmospheres:YomiRadarAxis[];regions:YomiRadarAxis[];seasons:YomiRadarAxis[]};
+ deck:TabiSpot[];
+ allSpots:TabiSpot[];
+ saved:Array<{id:string;action:TabiAction;name:string;prefecture:string;atmosphere:string[]}>;
+}
+
 export const NSFW_GENRES = ['Hentai','Erotica','Ecchi'] as const;
 const NSFW_SET = new Set<string>(NSFW_GENRES);
 export const isNsfwTag = (tag:string):boolean => NSFW_SET.has(tag);
 export const isNsfwAnime = (a:Pick<Anime,'genres'>):boolean => a.genres.some(g=>NSFW_SET.has(g));
+export const isHentaiAnime = (a:Pick<Anime,'genres'>):boolean => a.genres.some(g=>g==='Hentai'||g==='Erotica');
 
 /** Curated visual *style* vocabulary: exclude objects, clothing, weapons and watermarks.
  * Both training and radar must use this exact predicate. */
@@ -28,4 +275,95 @@ export function isVisualStyleTag(raw:string):boolean {
 }
 export function getAnimeVisualStyles(a:Pick<Anime,'artstyles'|'visualTags'|'visualPalette'>):string[] {
  return [...new Set([...a.artstyles,...a.visualTags,...(a.visualPalette??[])].filter(isVisualStyleTag))];
+}
+
+/** Normalize anime format/type labels across MAL and AniList (e.g. MOVIE -> Movie, TV_SHORT -> TV Short). */
+export function normalizeAnimeType(raw?:string|null):string {
+ const s=(raw??'').trim();
+ if(!s)return 'TV';
+ const key=s.toUpperCase().replace(/[\s-]+/g,'_');
+ const map:Record<string,string>={
+  TV:'TV',
+  MOVIE:'Movie',
+  OVA:'OVA',
+  ONA:'ONA',
+  SPECIAL:'Special',
+  TV_SHORT:'TV Short',
+  MUSIC:'Music',
+  CM:'CM',
+  PV:'PV',
+ };
+ return map[key]??s;
+}
+
+/** Human-friendly label for visual style / palette / lighting / tone / era tags in Radar & UI. */
+export function formatVisualStyleTag(raw:string):string {
+ const clean=raw.trim();
+ if(!clean)return '';
+ const lower=clean.toLowerCase().replace(/[\s-]+/g,'_');
+ const titleCase=(s:string)=>s.split('_').filter(Boolean).map(w=>w==='3d'?'3D':w==='cgi'?'CGI':w==='scifi'?'Sci-Fi':w==='cel'?'Cel':w==='noir'?'Noir':w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
+ if(lower.startsWith('style_'))return titleCase(lower.slice(6));
+ if(lower.startsWith('palette_'))return `${titleCase(lower.slice(8))} Palette`;
+ if(lower.startsWith('lighting_'))return titleCase(lower.slice(9));
+ if(lower.startsWith('tone_'))return `${titleCase(lower.slice(5))} Tone`;
+ if(lower.startsWith('era_'))return `${lower.slice(4).toUpperCase()} Era`;
+ return titleCase(lower);
+}
+
+const THEME_ALIASES:Record<string,string>={
+ 'Cute Girls Doing Cute Things':'CGDCT',
+ 'Work':'Workplace',
+ 'Love Triangle':'Love Polygon',
+ 'Female Harem':'Harem',
+ 'Male Harem':'Reverse Harem',
+ 'Video Games':'Video Game',
+ 'Time Manipulation':'Time Travel',
+ 'Healing':'Iyashikei',
+ 'Animals':'Pets',
+ 'Crime':'Organized Crime',
+ 'Board Game':'Strategy Game',
+ 'Card Battle':'Strategy Game',
+ 'Motorsport':'Racing',
+ 'Samurai':'Samurai',
+ 'School Club':'School',
+ 'Boarding School':'School',
+ 'Primarily Adult Cast':'Adult Cast',
+ 'Nekomimi':'Kemonomimi',
+ 'Maids':'Maid',
+ 'Ninjas':'Ninja',
+ 'Vampire':'Vampires',
+};
+const EXCLUDED_THEMES=new Set(['Heterosexual','Foreign']);
+const SHARP_CAST_THEMES=new Set([
+ 'Demons','Aliens','Robots','Gods','Vampires','Kemonomimi','Monster Girl','Tsundere','Yandere','Kuudere',
+ 'Anti-Hero','Idol','Detective','Artificial Intelligence','Maid','Ninja','Pirates','Samurai','Witches',
+ 'Zombies','Ghosts','Dragons','Angels','Elves','Cyborg','Delinquents','Tomboy','Succubus','Teacher','MILF',
+]);
+const isThemeCategory=(cat?:string)=>typeof cat==='string'&&(cat.startsWith('Theme-')||cat==='Setting-Scene'||cat==='Setting-Time'||cat==='Setting-Universe');
+export const normalizeThemeName=(name:string)=>{const trimmed=name.trim();return THEME_ALIASES[trimmed]??trimmed};
+
+/** Extract and normalize sharp anime themes from CSV `themes` + `anilist_tags_json`.
+ * Retains Theme/Setting tags with rank >= 45 plus curated high-confidence Cast-Traits motifs (rank >= 65). */
+export function extractEnrichedThemes(rawThemes?:string,anilistTagsJson?:string,maxThemes=16):string[] {
+ const dedupe=(xs:string[])=>[...new Set(xs.filter(Boolean))];
+ const base=(rawThemes?rawThemes.split('|').map(x=>x.trim()).filter(Boolean):[])
+  .map(normalizeThemeName)
+  .filter(name=>name&&!EXCLUDED_THEMES.has(name));
+ if(!anilistTagsJson)return dedupe(base).slice(0,maxThemes);
+ let parsed:unknown;
+ try{parsed=JSON.parse(anilistTagsJson)}catch{return dedupe(base).slice(0,maxThemes)}
+ if(!Array.isArray(parsed))return dedupe(base).slice(0,maxThemes);
+ const aniTags=parsed
+  .filter((t:any)=>{
+   if(!t||typeof t.name!=='string'||t.isMediaSpoiler||t.isGeneralSpoiler)return false;
+   const rank=Number(t.rank??0);
+   if(isThemeCategory(t.category))return rank>=45;
+   if(t.category==='Cast-Traits')return rank>=65&&SHARP_CAST_THEMES.has(normalizeThemeName(t.name));
+   return false;
+  })
+  .sort((a:any,b:any)=>Number(b.rank??0)-Number(a.rank??0))
+  .map((t:any)=>normalizeThemeName(t.name))
+  .filter((name:string)=>name&&!EXCLUDED_THEMES.has(name))
+  .slice(0,12);
+ return dedupe([...base,...aniTags]).slice(0,maxThemes);
 }

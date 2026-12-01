@@ -37,9 +37,35 @@ const COLUMNS = [
   'episodes', 'status', 'airing', 'aired_from', 'aired_to', 'duration',
   'rating', 'score', 'scored_by', 'rank', 'popularity', 'members',
   'favorites', 'season', 'year', 'studios', 'producers', 'licensors',
-  'genres', 'themes', 'demographics', 'synopsis', 'image_url',
-  'artstyle_tags', 'visual_tags_full', 'franchise_sorted_mal_ids',
+  'genres', 'themes', 'demographics', 'synopsis', 'image_url', 'banner_url',
+  'artstyle_tags', 'visual_tags_full', 'anilist_visual_tags', 'visual_era',
+  'visual_style_tags', 'visual_palette_tags', 'visual_color_stats',
+  'franchise_sorted_mal_ids',
 ];
+
+const ANILIST_VISUAL_MAP = {
+  'CGI': 'cgi',
+  'Full CGI': 'full_cgi',
+  'Chibi': 'chibi',
+  'Achromatic': 'achromatic',
+  'Noir': 'noir',
+  'Cyberpunk': 'cyberpunk',
+  'Steampunk': 'steampunk',
+  'Surreal Comedy': 'surreal',
+  'Rotoscoping': 'rotoscoping',
+  'Stop Motion': 'stop_motion',
+  'Classic Literature': 'vintage_style',
+  'Drawing': 'sketch',
+};
+const normalizeType = (raw) => {
+  const s = String(raw || '').trim().toUpperCase();
+  const map = { TV: 'TV', MOVIE: 'Movie', OVA: 'OVA', ONA: 'ONA', SPECIAL: 'Special', TV_SHORT: 'TV Short' };
+  return map[s] || raw || 'OVA';
+};
+const deriveEra = (year) => {
+  const y = Number(year);
+  return Number.isFinite(y) && y >= 1970 && y <= 2029 ? `era_${Math.floor(y / 10) * 10}s` : '';
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (v) => {
@@ -160,8 +186,14 @@ function jikanToRow(item) {
     demographics: names(item?.demographics),
     synopsis: (item?.synopsis || '').replace(/\r\n/g, '\n').trim(),
     image_url: img,
+    banner_url: '',
     artstyle_tags: '',
     visual_tags_full: '',
+    anilist_visual_tags: '',
+    visual_era: deriveEra(year),
+    visual_style_tags: '',
+    visual_palette_tags: '',
+    visual_color_stats: '',
     franchise_sorted_mal_ids: `[${id}]`,
   };
 }
@@ -183,10 +215,13 @@ function anilistToRow(m) {
   if (!genreList.includes('Hentai')) genreList.push('Hentai');
   const tagNames = Array.isArray(m?.tags)
     ? m.tags
-        .filter((t) => t && !t.isMediaSpoiler && !t.isGeneralSpoiler && Number(t.rank ?? 0) >= 55)
+        .filter((t) => t && !t.isMediaSpoiler && !t.isGeneralSpoiler && Number(t.rank ?? 0) >= 45 && t.name !== 'Heterosexual')
         .sort((a, b) => Number(b.rank ?? 0) - Number(a.rank ?? 0))
-        .slice(0, 8)
+        .slice(0, 14)
         .map((t) => t.name)
+    : [];
+  const visualTags = Array.isArray(m?.tags)
+    ? [...new Set(m.tags.map((t) => ANILIST_VISUAL_MAP[t?.name]).filter(Boolean))]
     : [];
   const score = Number.isFinite(Number(m?.averageScore)) && m.averageScore > 0
     ? Number((m.averageScore / 10).toFixed(2))
@@ -201,7 +236,7 @@ function anilistToRow(m) {
     title: m?.title?.romaji || m?.title?.english || 'Untitled',
     title_english: m?.title?.english || '',
     title_japanese: m?.title?.native || '',
-    type: m?.format || 'OVA',
+    type: normalizeType(m?.format || 'OVA'),
     source: '',
     episodes: m?.episodes ?? '',
     status: m?.status === 'FINISHED' ? 'Finished Airing' : (m?.status || ''),
@@ -226,8 +261,14 @@ function anilistToRow(m) {
     demographics: '',
     synopsis,
     image_url: m?.coverImage?.extraLarge || m?.coverImage?.large || '',
+    banner_url: m?.bannerImage || '',
     artstyle_tags: '',
     visual_tags_full: '',
+    anilist_visual_tags: visualTags.join('|'),
+    visual_era: deriveEra(year),
+    visual_style_tags: '',
+    visual_palette_tags: '',
+    visual_color_stats: '',
     franchise_sorted_mal_ids: `[${id}]`,
   };
 }
@@ -273,6 +314,7 @@ async function fetchFromAniList(byId) {
         tags { name rank isMediaSpoiler isGeneralSpoiler }
         studios(isMain: true) { nodes { name } }
         coverImage { extraLarge large }
+        bannerImage
         description(asHtml: false)
       }
     }

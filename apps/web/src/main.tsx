@@ -1,19 +1,25 @@
-import React,{useEffect,useState,useCallback} from 'react';
+import React,{useEffect,useState,useCallback,useMemo} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Compass, Heart,History,BookMarked,Settings2,Search,ArrowRight,RotateCcw,Check, X,BookmarkPlus,Flame,ChartColumn,ChevronLeft,ChevronRight,SlidersHorizontal,LogOut,RefreshCw} from 'lucide-react';
+import {AnimatePresence,MotionConfig,motion} from 'motion/react';
+import {Toaster,toast} from 'sonner';
+import {Compass,BookMarked,Settings2,Search,ArrowRight,RotateCcw,Check,BookmarkPlus,Flame,ChartColumn,ChevronLeft,ChevronRight,SlidersHorizontal,LogOut,RefreshCw,X,Star,Sparkles} from 'lucide-react';
 import {isNsfwAnime,isNsfwTag,type Anime,type Profile,type Recommendation,type Action,type DiscoveryMode} from '@animatch/shared';
-import {SwipeExperience,AnimeDetailScreen,type VibeData,Trailer} from './components/SwipeExperience';
+import {SwipeExperience,AnimeDetailScreen,type VibeData} from './components/SwipeExperience';
+import {RichGenrePicker,type GenreOptionsData} from './components/GenreSelector';
+import {MusubiPortal} from './components/MusubiPortal';
 import './style.css';
+
 // Use same-origin API requests; Vite proxies /api to the local Fastify backend.
-// Do not use VITE_API_URL in development: stale .env values can target an old backend.
 const ROOT='';
 const getToken=()=>localStorage.getItem('animatch_session');
+const EASE_OUT_EXPO:[number,number,number,number]=[0.22,1,0.36,1];
+
 async function api<T>(path:string,opt:RequestInit={}):Promise<T>{
  let res:Response;
  try {
    res=await fetch(ROOT+path,{...opt,headers:{...(opt.body!==undefined?{'Content-Type':'application/json'}:{}),...(getToken()?{Authorization:`Bearer ${getToken()}`}:{}) ,...opt.headers}});
  } catch (cause) {
-   throw new Error(`Không kết nối được API (${path}). Kiểm tra terminal backend ở cổng 3001 và chỉ chạy frontend bản 2.1 Fixed tại 5173. ${cause instanceof Error ? cause.message : String(cause)}`);
+   throw new Error(`Không kết nối được API (${path}). Kiểm tra terminal backend ở cổng 3001 và chỉ chạy frontend tại 5173. ${cause instanceof Error ? cause.message : String(cause)}`);
  }
  if(!res.ok){
    let message=`${path}: API ${res.status} ${res.statusText}`;
@@ -24,30 +30,180 @@ async function api<T>(path:string,opt:RequestInit={}):Promise<T>{
  }
  try{return await res.json() as T}catch{throw new Error(`API ${path} trả dữ liệu không phải JSON. Có thể frontend đang trỏ sai server.`)}
 }
-const tags=(list:string[],limit=5)=>list.slice(0,limit).map(x=><span className="tag" key={x}>{x}</span>);
+
+type Tab='discover'|'swipe'|'library'|'profile'|'benchmark';
+type SortOption='default'|'score'|'popular'|'newest'|'title';
+type OptionsData=GenreOptionsData;
+
+const EMPTY_OPTIONS:OptionsData={totalCount:0,genres:[],nsfwGenres:[],nsfwCount:0,themes:[],popularThemes:[],nsfwThemes:[],popularNsfwThemes:[],tagCounts:{},nsfwTagCounts:{},demographics:[],types:[],nsfwTypes:[],artstyles:[]};
 const score=(x:number|null)=>x===null?'N/A':x.toFixed(2);
-function Poster({anime,large=false}:{anime:Anime;large?:boolean}){return <div className={'poster '+(large?'large':'')} style={{backgroundImage:anime.imageUrl?`linear-gradient(180deg,transparent 32%, rgba(9,10,17,.92)),url("${anime.imageUrl.replaceAll('"','%22')}")`:undefined}}>{isNsfwAnime(anime)&&<span className="nsfw-badge">18+</span>}<div className="poster-overlay"><span className="meta">{anime.type} · {anime.year||'N/A'} · ★ {score(anime.score)}</span><h3>{anime.title}</h3><div className="genres">{tags(anime.genres,3)}</div></div></div>}
-function Logo(){return <div className="brand"><div className="brand-mark">A<span>✦</span></div><div>Ani<span>Match</span><small>DISCOVER THE UNEXPECTED</small></div></div>}
+const DISCOVER_LIMIT=32;
+const modeLabel=(m:DiscoveryMode)=>m==='eyecandy'?'Eye-Candy First':m==='content'?'Content First':'Lapsed User';
+
+function Poster({anime,large=false}:{anime:Anime;large?:boolean}){
+ const primaryTheme=anime.themes.find(t=>!anime.genres.includes(t));
+ const scoreTier=anime.score!==null&&anime.score>=8.5?'elite':anime.score!==null&&anime.score>=7.5?'great':'normal';
+ return <div className={'poster '+(large?'large':'')}>
+  {anime.imageUrl?<img className="poster-img" src={anime.imageUrl} alt="" loading="lazy" decoding="async"/>:<div className="poster-fallback">✦</div>}
+  <div className="poster-scrim"/>
+  <div className="poster-top-row">
+   <span className={'poster-score '+scoreTier}><Star size={10} fill="currentColor"/> {score(anime.score)}</span>
+   <div className="poster-top-right">
+    <span className="poster-type">{anime.type}</span>
+    {isNsfwAnime(anime)&&<span className="nsfw-badge inline">18+</span>}
+   </div>
+  </div>
+  <div className="poster-overlay">
+   <span className="meta">{anime.year||'N/A'}{anime.episodes?` · ${anime.episodes} tập`:''}{anime.studios[0]?` · ${anime.studios[0]}`:''}</span>
+   <h3>{anime.title}</h3>
+   <div className="genres">
+    {anime.genres.slice(0,2).map(x=><span className="tag" key={x}>{x}</span>)}
+    {primaryTheme&&<span className="tag tag-theme" key={'t:'+primaryTheme}>{primaryTheme}</span>}
+   </div>
+  </div>
+ </div>;
+}
+
+function Logo({onEasterEgg}:{onEasterEgg?:()=>void}){
+ const [taps,setTaps]=useState(0);
+ const [burstId,setBurstId]=useState(0);
+ const timerRef=React.useRef<number|undefined>(undefined);
+
+ useEffect(()=>()=>{if(timerRef.current!==undefined)window.clearTimeout(timerRef.current)},[]);
+
+ const handleTap=()=>{
+  setBurstId(b=>b+1);
+  if(timerRef.current!==undefined)window.clearTimeout(timerRef.current);
+  const next=taps+1;
+  if(next>=5&&onEasterEgg){
+   setTaps(0);
+   onEasterEgg();
+   return;
+  }
+  setTaps(next>=5?0:next);
+  timerRef.current=window.setTimeout(()=>setTaps(0),3500);
+ };
+
+ const spinDeg=taps===0?0:taps%2===1?-12:14;
+ const chargeLevel=Math.min(4,taps);
+
+ return <button type="button" className={'brand brand-interactive charge-'+chargeLevel} onClick={handleTap} aria-label="AniMatch">
+  <motion.div
+   key={burstId}
+   className="brand-mark"
+   initial={burstId>0?{scale:0.82,rotate:spinDeg}:false}
+   animate={{scale:1,rotate:0}}
+   whileHover={{scale:1.06,rotate:-4}}
+   whileTap={{scale:0.88}}
+   transition={{type:'spring',stiffness:520,damping:18}}
+  >
+   A<span>✦</span>
+   {burstId>0&&<motion.i
+    key={'ring-'+burstId}
+    className="brand-spark-ring"
+    initial={{scale:0.7,opacity:0.85}}
+    animate={{scale:1.75,opacity:0}}
+    transition={{duration:0.42,ease:EASE_OUT_EXPO}}
+   />}
+  </motion.div>
+  <div>Ani<span>Match</span><small>DISCOVER THE UNEXPECTED</small></div>
+ </button>;
+}
 const LENGTHS=[['all','All-length · Không giới hạn'],['one','1 tập · Movie / Special'],['short','2–12 tập · Mini / Short'],['medium','13–26 tập · Standard'],['long','27–52 tập · Long'],['epic','53+ tập · Extended']];
 function LengthPicker({value,onChange}:{value:string;onChange:(v:string)=>void}){return <label className="field length-picker">Độ dài anime mong muốn<select value={value} onChange={e=>onChange(e.target.value)}>{LENGTHS.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select><small>Không rõ số tập? Chỉ hiển thị khi chọn All-length.</small></label>}
-function Intro({options,onCreate,busy}:{options:{genres:string[];themes:string[];demographics:string[];artstyles:string[]};onCreate:(p:Omit<Profile,'id'> & {watchedAnimeIds?:number[]})=>void;busy:boolean}){
+
+function DiscoverHero({
+ featured,
+ totalAnime,
+ totalGenresCount,
+ onStartSwipe,
+ onInspect,
+}:{
+ featured:Anime[];
+ totalAnime:number;
+ totalGenresCount:number;
+ onStartSwipe:()=>void;
+ onInspect:(id:number)=>void;
+}){
+ const spotlight=featured[0];
+ const stack=featured.slice(0,3);
+ return <section className="hero cinema-hero">
+  {spotlight?.imageUrl&&<div className="hero-bg-blur" style={{backgroundImage:`url("${spotlight.imageUrl.replaceAll('"','%22')}")`}} aria-hidden="true"/>}
+  <div className="hero-copy">
+   <div className="hero-pills">
+    <span className="hero-stat-pill"><Sparkles size={12}/> {totalAnime>0?totalAnime.toLocaleString():'12,000+'} ANIME</span>
+    <span className="hero-stat-pill">{totalGenresCount}+ GENRES &amp; SUB-GENRES</span>
+    <span className="hero-stat-pill">VISUAL DNA RADAR</span>
+   </div>
+   <h1>Every great story<br/>starts with a <em>match.</em></h1>
+   <p>Khám phá kho anime với bộ lọc sâu theo Genre, Sub-Genre, Demographic, Type và Năm — hoặc quẹt để engine tự học gu hình ảnh &amp; nội dung của bạn.</p>
+   <div className="hero-actions">
+    <motion.button whileTap={{scale:0.97}} className="primary" onClick={onStartSwipe}>Discover my matches <ArrowRight size={17}/></motion.button>
+    {spotlight&&<motion.button whileTap={{scale:0.97}} type="button" className="quiet hero-ghost-btn" onClick={()=>onInspect(spotlight.id)}>Xem nổi bật: {spotlight.title.slice(0,26)}{spotlight.title.length>26?'…':''}</motion.button>}
+   </div>
+  </div>
+  <div className="hero-showcase" aria-label="Anime nổi bật">
+   {stack.length>0?(
+    <div className="showcase-fan">
+     {stack.map((a,i)=><motion.button key={a.id} type="button" whileHover={{y:-8,scale:1.03}} whileTap={{scale:0.98}} className={`fan-card fan-${i}`} onClick={()=>onInspect(a.id)} title={`${a.title} · ★ ${score(a.score)}`}>
+      {a.imageUrl?<img src={a.imageUrl} alt={a.title}/>:<div className="fan-placeholder">✦</div>}
+      <span className="fan-score">★ {score(a.score)}</span>
+      <span className="fan-title">{a.title}</span>
+     </motion.button>)}
+    </div>
+   ):(
+    <div className="hero-art">✦<span>THE NEXT<br/>OBSESSION</span></div>
+   )}
+  </div>
+ </section>;
+}
+
+function Intro({options,onCreate,busy}:{options:OptionsData;onCreate:(p:Omit<Profile,'id'> & {watchedAnimeIds?:number[]})=>void;busy:boolean}){
  const [name,setName]=useState('Anime Explorer'),[mode,setMode]=useState<DiscoveryMode>('content');
- const [genres,setGenres]=useState<string[]>([]),[pastGenres,setPastGenres]=useState<string[]>([]),[exploreGenres,setExploreGenres]=useState<string[]>([]),[length,setLength]=useState('all');
+ const [genres,setGenres]=useState<string[]>([]),[themes,setThemes]=useState<string[]>([]),[demographics,setDemographics]=useState<string[]>([]);
+ const [pastGenres,setPastGenres]=useState<string[]>([]),[exploreGenres,setExploreGenres]=useState<string[]>([]),[length,setLength]=useState('all');
+ const [nsfwEnabled,setNsfwEnabled]=useState(false);
  const [search,setSearch]=useState(''),[found,setFound]=useState<{id:number;title:string;year:number|null;imageUrl:string;genres:string[]}[]>([]),[watched,setWatched]=useState<typeof found>([]);
  useEffect(()=>{if(mode!=='lapsed'||search.trim().length<2){setFound([]);return}let active=true;const t=setTimeout(()=>{api<{items:typeof found}>(`/api/onboarding/anime?q=${encodeURIComponent(search)}`).then(x=>{if(active)setFound(x.items)}).catch(()=>{})},220);return()=>{active=false;clearTimeout(t)}},[mode,search]);
  const toggle=(v:string[],setter:(value:string[])=>void,x:string)=>setter(v.includes(x)?v.filter(t=>t!==x):[...v,x]);
- const modes:{id:DiscoveryMode;name:string;icon:string;desc:string}[]=[{id:'eyecandy',icon:'✦',name:'Eye-Candy First',desc:'Không cần chọn tag. Quẹt và hệ thống học gu hình ảnh.'},{id:'content',icon:'◈',name:'Content First',desc:'Chọn thể loại yêu thích để gợi ý theo nội dung.'},{id:'lapsed',icon:'↻',name:'Lapsed User',desc:'Nhập anime đã xem, gu cũ và thể loại muốn thử.'}];
+ const availableGenres=useMemo(()=>nsfwEnabled?[...new Set([...options.genres,...(options.nsfwGenres??[])])].sort():options.genres,[options.genres,options.nsfwGenres,nsfwEnabled]);
+ const nsfwThemeSet=useMemo(()=>new Set(options.nsfwThemes??[]),[options.nsfwThemes]);
+ const onSwitchNsfw=()=>{
+  const next=!nsfwEnabled;
+  if(next&&!confirm('Xác nhận bạn đủ 18 tuổi để bật NSFW Mode (18+) ngay từ bước khởi tạo?'))return;
+  setNsfwEnabled(next);
+  if(!next){
+   setGenres(old=>old.filter(x=>!isNsfwTag(x)));
+   setPastGenres(old=>old.filter(x=>!isNsfwTag(x)));
+   setExploreGenres(old=>old.filter(x=>!isNsfwTag(x)));
+   setThemes(old=>old.filter(x=>!isNsfwTag(x)&&!nsfwThemeSet.has(x)));
+  }
+ };
+ const modes:{id:DiscoveryMode;name:string;icon:string;desc:string}[]=[{id:'eyecandy',icon:'✦',name:'Eye-Candy First',desc:'Không cần chọn tag. Quẹt và hệ thống học gu hình ảnh bằng SigLIP.'},{id:'content',icon:'◈',name:'Content First',desc:'Chọn từ 60+ Genres & Sub-Genres phân nhóm cùng Demographics để gợi ý chuẩn gu.'},{id:'lapsed',icon:'↻',name:'Lapsed User',desc:'Nhập anime đã xem, gu cũ và thể loại / mô típ muốn khám phá.'}];
  const chips=(all:string[],value:string[],set:(x:string[])=>void)=> <div className="chipset selectable-chips">{all.map(x=><button key={x} type="button" className={'chip '+(value.includes(x)?'picked':'')} onClick={()=>toggle(value,set,x)}>{x}</button>)}</div>;
- return <div className="intro"><header><Logo/><span className="muted">PERSONALIZED ANIME DISCOVERY · 2.3</span></header><div className="new-intro"><div className="intro-top"><span className="eyebrow">01 / CHOOSE YOUR PATH</span><h1>Discover your <em>anime DNA.</em></h1><p>Chọn cách AniMatch học sở thích. Không cần đoán ý nghĩa hàng trăm tag hình ảnh.</p></div>
- <div className="mode-grid">{modes.map(x=><button type="button" key={x.id} className={'mode-option '+(mode===x.id?'chosen':'')} onClick={()=>{setMode(x.id);if(x.id==='eyecandy'&&!busy)onCreate({displayName:name,mode:'eyecandy',genres:[],themes:[],demographics:[],artstyles:[],pastGenres:[],exploreGenres:[],lengthPreference:'all',watchedAnimeIds:[]})}}><span className="mode-icon">{x.icon}</span><span className="mode-copy"><small>DISCOVERY PATH</small><strong>{x.name}</strong><span>{x.desc}</span></span><span className="mode-check">{mode===x.id?'✓':'○'}</span></button>)}</div>
- {mode!=='eyecandy'&&<form className="taste-form mode-setup" onSubmit={e=>{e.preventDefault();onCreate({displayName:name,mode,genres:mode==='content'?genres:[],themes:[],demographics:[],artstyles:[],pastGenres:mode==='lapsed'?pastGenres:[],exploreGenres:mode==='lapsed'?exploreGenres:[],watchedAnimeIds:mode==='lapsed'?watched.map(a=>a.id):[],lengthPreference:length})}}>
- <div className="setup-head"><div><span className="eyebrow">02 / {mode==='content'?'YOUR FAVORITE GENRES':'YOUR COMEBACK HISTORY'}</span><h2>{mode==='content'?'What stories are your type?':'Your past meets new discoveries.'}</h2><p>{mode==='content'?'Chọn một vài Genres. Các Themes sẽ được hệ thống học thêm từ tương tác.':'Nhập các bộ đã xem, gu trước đây và Genres ông muốn khám phá.'}</p></div><label className="field">Tên hiển thị<input value={name} maxLength={60} onChange={e=>setName(e.target.value)}/></label></div>
- {mode==='content'&&<div className="tag-picker"><b>GENRES ƯA THÍCH · {genres.length} SELECTED</b>{chips(options.genres,genres,setGenres)}</div>}
- {mode==='lapsed'&&<div className="lapsed-setup"><div className="tag-picker"><b>ANIME ĐÃ XEM TRƯỚC ĐÂY ({watched.length})</b><input placeholder="Tìm tên anime đã xem…" value={search} onChange={e=>setSearch(e.target.value)}/><div className="lapsed-search-results">{found.filter(x=>!watched.some(w=>w.id===x.id)).map(a=><button type="button" key={a.id} onClick={()=>{setWatched(old=>[...old,a]);setSearch('');setFound([])}}>＋ {a.title} <small>{a.year??''}</small></button>)}</div><div className="selected-anime">{watched.map(a=><button type="button" key={a.id} onClick={()=>setWatched(old=>old.filter(w=>w.id!==a.id))}>✓ {a.title} ×</button>)}</div></div><div className="tag-picker"><b>THỂ LOẠI THÍCH TRONG QUÁ KHỨ</b>{chips(options.genres,pastGenres,setPastGenres)}</div><div className="tag-picker"><b>THỂ LOẠI MUỐN THỬ SỨC</b>{chips(options.genres,exploreGenres,setExploreGenres)}</div></div>}
- <LengthPicker value={length} onChange={setLength}/>
- <div className="start-row"><span>ACTIVE MODE · <b>{modes.find(x=>x.id===mode)?.name}</b></span><button disabled={busy} className="primary" type="submit">{busy?'Đang khởi tạo…':'Start swiping'} <ArrowRight size={17}/></button></div></form>}</div></div>;
+ return <div className="intro"><header><Logo/><span className="muted">PERSONALIZED ANIME DISCOVERY · 2.5</span></header><motion.div className="new-intro" initial={{opacity:0,y:14}} animate={{opacity:1,y:0}} transition={{duration:0.28,ease:EASE_OUT_EXPO}}><div className="intro-top"><span className="eyebrow">01 / CHOOSE YOUR PATH</span><h1>Discover your <em>anime DNA.</em></h1><p>Chọn cách AniMatch học sở thích — đầy đủ 60+ thể loại &amp; sub-genre trực quan cùng Visual DNA Radar.</p></div>
+ <div className="mode-grid">{modes.map(x=><motion.button whileHover={{y:-3}} whileTap={{scale:0.985}} type="button" key={x.id} className={'mode-option '+(mode===x.id?'chosen':'')} onClick={()=>{setMode(x.id);if(x.id==='eyecandy'&&!busy)onCreate({displayName:name,mode:'eyecandy',genres:[],themes:[],demographics:[],artstyles:[],pastGenres:[],exploreGenres:[],lengthPreference:'all',watchedAnimeIds:[],nsfwEnabled:false})}}><span className="mode-icon">{x.icon}</span><span className="mode-copy"><small>DISCOVERY PATH</small><strong>{x.name}</strong><span>{x.desc}</span></span><span className="mode-check">{mode===x.id?'✓':'○'}</span></motion.button>)}</div>
+ <AnimatePresence mode="wait">
+  {mode!=='eyecandy'&&<motion.form key={mode} initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-6}} transition={{duration:0.22,ease:EASE_OUT_EXPO}} className="taste-form mode-setup" onSubmit={e=>{e.preventDefault();onCreate({displayName:name,mode,genres:mode==='content'?genres:[],themes,demographics,artstyles:[],pastGenres:mode==='lapsed'?pastGenres:[],exploreGenres:mode==='lapsed'?exploreGenres:[],watchedAnimeIds:mode==='lapsed'?watched.map(a=>a.id):[],lengthPreference:length,nsfwEnabled})}}>
+  <div className="setup-head"><div><span className="eyebrow">02 / {mode==='content'?'YOUR GENRES & SUB-GENRES':'YOUR COMEBACK HISTORY'}</span><h2>{mode==='content'?'What stories are your type?':'Your past meets new discoveries.'}</h2><p>{mode==='content'?'Chọn tự do theo 6 nhóm thể loại — hệ thống tự động kết hợp cả Genre chính lẫn Sub-Genre đặc thù cho deck khởi đầu.':'Nhập các bộ đã xem, gu trước đây và các thể loại bạn muốn khám phá.'}</p></div><label className="field">Tên hiển thị<input value={name} maxLength={60} onChange={e=>setName(e.target.value)}/></label></div>
+  {(options.nsfwCount??0)>0&&<div className="nsfw-panel compact"><div><b>18+ NSFW MODE (TÙY CHỌN)</b><p>Bật nếu bạn muốn mở khóa thêm nhóm thể loại &amp; Themes 18+ ({options.nsfwCount} bộ trong database) ngay lúc thiết lập.</p></div><button type="button" className={'nsfw-toggle '+(nsfwEnabled?'on':'')} onClick={onSwitchNsfw} aria-pressed={nsfwEnabled}><span className="nsfw-pill"/><span>{nsfwEnabled?'18+ ON':'18+ OFF'}</span></button></div>}
+  {mode==='content'&&<>
+   <RichGenrePicker options={options} selectedGenres={genres} selectedThemes={themes} onChangeGenres={setGenres} onChangeThemes={setThemes} nsfwEnabled={nsfwEnabled}/>
+   {options.demographics.length>0&&<div className="tag-picker"><div className="tag-picker-title"><b>DEMOGRAPHICS · {demographics.length} SELECTED</b><span>NHÓM ĐỐI TƯỢNG</span></div>{chips(options.demographics,demographics,setDemographics)}</div>}
+  </>}
+  {mode==='lapsed'&&<div className="lapsed-setup">
+   <div className="tag-picker"><b>ANIME ĐÃ XEM TRƯỚC ĐÂY ({watched.length})</b><input placeholder="Tìm tên anime đã xem…" value={search} onChange={e=>setSearch(e.target.value)}/><div className="lapsed-search-results">{found.filter(x=>!watched.some(w=>w.id===x.id)).map(a=><button type="button" key={a.id} onClick={()=>{setWatched(old=>[...old,a]);setSearch('');setFound([])}}>＋ {a.title} <small>{a.year??''}</small></button>)}</div><div className="selected-anime">{watched.map(a=><button type="button" key={a.id} onClick={()=>setWatched(old=>old.filter(w=>w.id!==a.id))}>✓ {a.title} ×</button>)}</div></div>
+   <div className="tag-picker"><div className="tag-picker-title"><b>THỂ LOẠI THÍCH TRONG QUÁ KHỨ</b><span>{pastGenres.length} SELECTED</span></div>{chips(availableGenres,pastGenres,setPastGenres)}</div>
+   <div className="tag-picker"><div className="tag-picker-title"><b>THỂ LOẠI MUỐN THỬ SỨC</b><span>{exploreGenres.length} SELECTED</span></div>{chips(availableGenres,exploreGenres,setExploreGenres)}</div>
+   <div className="lapsed-full"><RichGenrePicker options={options} selectedGenres={exploreGenres} selectedThemes={themes} onChangeGenres={setExploreGenres} onChangeThemes={setThemes} nsfwEnabled={nsfwEnabled} title="SUB-GENRES & MÔ TÍP QUAN TÂM (TÙY CHỌN)" subtitle="Chọn thêm các chủ đề cụ thể như Isekai, Cyberpunk, Historical, CGDCT…" showDeepThemes={false}/></div>
+   {options.demographics.length>0&&<div className="tag-picker lapsed-full"><div className="tag-picker-title"><b>DEMOGRAPHICS · {demographics.length} SELECTED</b><span>TÙY CHỌN</span></div>{chips(options.demographics,demographics,setDemographics)}</div>}
+  </div>}
+  <LengthPicker value={length} onChange={setLength}/>
+  <div className="start-row"><span>ACTIVE MODE · <b>{modes.find(x=>x.id===mode)?.name}</b></span><motion.button whileTap={{scale:0.97}} disabled={busy} className="primary" type="submit">{busy?'Đang khởi tạo…':'Start swiping'} <ArrowRight size={17}/></motion.button></div></motion.form>}
+ </AnimatePresence></motion.div></div>;
 }
-type FranchiseGateInfo={animeId:number;title:string;source:string;warning:string|null;locked:boolean;prequels:{idMal:number|null;title:string;watched:boolean}[];datasetPrerequisites:{idMal:number;title:string;watched:boolean}[]};
+
+type FranchiseGateInfo={animeId:number;title:string;source:string;warning:string|null;locked:boolean;prequels:{idMal:number|null;title:string;watched:boolean}[];datasetPrerequisites:{idMal:number|null;title:string;watched:boolean}[]};
 function FranchiseNotice({animeId,onChanged}:{animeId:number;onChanged:()=>void}){
  const [data,setData]=useState<FranchiseGateInfo|null>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');
  const reload=useCallback(()=>{api<FranchiseGateInfo>(`/api/franchise/${animeId}`).then(setData).catch(e=>setError(String(e)))},[animeId]);
@@ -57,57 +213,348 @@ function FranchiseNotice({animeId,onChanged}:{animeId:number;onChanged:()=>void}
   if(!entry.idMal)return;setBusy(true);
   try{
    await api('/api/franchise/external-watched',{method:'POST',body:JSON.stringify({malId:entry.idMal,title:entry.title})});
+   toast.success(`Đã đánh dấu đã xem: ${entry.title}`);
    reload();onChanged();setError('');
-  }catch(e){setError(String(e))}finally{setBusy(false)}
+  }catch(e){setError(String(e));toast.error(String(e))}finally{setBusy(false)}
  }
  return <section className="franchise-notice"><h3>🔗 AniList Franchise Graph</h3>{!data?<p className="muted">Đang tải quan hệ PREQUEL…</p>:<><p className="muted">Nguồn: {data.source==='anilist'?'AniList GraphQL + dataset':'Dataset (chưa xác minh được với AniList)'} · {data.locked?'🔒 Chưa đủ điều kiện':'✓ Đã mở khóa theo quan hệ hiện có'}</p>{data.warning&&<p className="muted">{data.warning}</p>}{mustWatch.map(x=><div className="franchise-prereq" key={x.idMal??x.title}><span>🔒 {x.title}</span>{x.idMal&&<button type="button" className="quiet" disabled={busy} onClick={()=>void markWatched(x)}>Đã xem phần này ✓</button>}</div>)}</>}{error&&<p className="muted">{error}</p>}</section>;
 }
 
 type TonightResult={anime:Anime|null;eligibleCount:number;date:string;reason:string;factors?:{mode:string;weights:{genre:number;theme:number;visual:number};channels:{name:string;weight:number;value:number|null}[];quality:number;discovery:number}|null};
 function PickTonight({onBookmark}:{onBookmark:(id:number)=>Promise<void>}){
- const [pick,setPick]=useState<TonightResult|null>(null),[reroll,setReroll]=useState(0),[loading,setLoading]=useState(false),[notice,setNotice]=useState('');
- useEffect(()=>{let live=true;setLoading(true);api<TonightResult>(`/api/library/pick-tonight?reroll=${reroll}`).then(d=>{if(live)setPick(d)}).catch(e=>{if(live)setNotice(String(e))}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[reroll]);
- const save=async()=>{if(!pick?.anime)return;setLoading(true);try{await onBookmark(pick.anime.id);setNotice('Đã thêm vào Watchlist!');setReroll(n=>n+1)}catch(e){setNotice(String(e))}finally{setLoading(false)}};
+ const [pick,setPick]=useState<TonightResult|null>(null),[reroll,setReroll]=useState(0),[loading,setLoading]=useState(false);
+ useEffect(()=>{let live=true;setLoading(true);api<TonightResult>(`/api/library/pick-tonight?reroll=${reroll}`).then(d=>{if(live)setPick(d)}).catch(e=>{if(live)toast.error(String(e))}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[reroll]);
+ const save=async()=>{if(!pick?.anime)return;setLoading(true);try{await onBookmark(pick.anime.id);setReroll(n=>n+1)}catch(e){toast.error(String(e))}finally{setLoading(false)}};
  return <section className="tonight-pick"><div className="tonight-copy"><span className="eyebrow">LIBRARY CURATOR · TONIGHT</span><h2>🎬 Pick 1 Tonight</h2><p>Một lựa chọn từ anime đã Like nhưng chưa đưa vào Watchlist. Ưu tiên rating, sở thích của bạn và đổi gợi ý mỗi ngày.</p>
- {loading&&!pick?<p>Đang chọn...</p>:pick?.anime?<><h3>{pick.anime.title}</h3><p>★ {pick.anime.score?.toFixed(2)??'N/A'} · {pick.anime.type} · {pick.anime.episodes??'?'} tập · {pick.eligibleCount} anime có thể chọn</p><details className="tonight-why" open><summary>✦ Why choose this anime?</summary><p>{pick.reason}</p>{pick.factors&&<p className="muted">Mode: {pick.factors.mode} · Genre {Math.round(pick.factors.weights.genre*100)}% · Themes {Math.round(pick.factors.weights.theme*100)}% · Visual {Math.round(pick.factors.weights.visual*100)}%. Chỉ các tín hiệu có metadata thực mới đóng góp.</p>}</details><div className="tonight-actions"><button className="primary" disabled={loading} onClick={()=>void save()}><BookmarkPlus size={16}/> Add to Watchlist</button><button className="quiet" disabled={loading||pick.eligibleCount<2} onClick={()=>setReroll(n=>n+1)}><RotateCcw size={15}/> Pick another</button></div></>:<p>Hãy Like vài anime chưa nằm trong Watchlist để bắt đầu.</p>}
- {notice&&<small role="status">{notice}</small>}</div>{pick?.anime?.imageUrl&&<img className="tonight-cover" alt={pick.anime.title} src={pick.anime.imageUrl}/>}</section>;
+ {loading&&!pick?<p>Đang chọn...</p>:pick?.anime?<><h3>{pick.anime.title}</h3><p>★ {pick.anime.score?.toFixed(2)??'N/A'} · {pick.anime.type} · {pick.anime.episodes??'?'} tập · {pick.eligibleCount} anime có thể chọn</p><details className="tonight-why" open><summary>✦ Why choose this anime?</summary><p>{pick.reason}</p>{pick.factors&&<p className="muted">Mode: {pick.factors.mode} · Genre {Math.round(pick.factors.weights.genre*100)}% · Themes {Math.round(pick.factors.weights.theme*100)}% · Visual {Math.round(pick.factors.weights.visual*100)}%. Chỉ các tín hiệu có metadata thực mới đóng góp.</p>}</details><div className="tonight-actions"><motion.button whileTap={{scale:0.97}} className="primary" disabled={loading} onClick={()=>void save()}><BookmarkPlus size={16}/> Add to Watchlist</motion.button><motion.button whileTap={{scale:0.97}} className="quiet" disabled={loading||pick.eligibleCount<2} onClick={()=>setReroll(n=>n+1)}><RotateCcw size={15}/> Pick another</motion.button></div></>:<p>Hãy Like vài anime chưa nằm trong Watchlist để bắt đầu.</p>}
+ </div>{pick?.anime?.imageUrl&&<img className="tonight-cover" alt={pick.anime.title} src={pick.anime.imageUrl}/>}</section>;
 }
-type Tab='discover'|'swipe'|'library'|'profile'|'benchmark';
-type OptionsData={genres:string[];nsfwGenres?:string[];nsfwCount?:number;themes:string[];demographics:string[];artstyles:string[]};
-function App(){const [tab,setTab]=useState<Tab>('discover');const [profile,setProfile]=useState<Profile|null>(null);const [options,setOptions]=useState<OptionsData>({genres:[],nsfwGenres:[],nsfwCount:0,themes:[],demographics:[],artstyles:[]});const [deck,setDeck]=useState<Recommendation[]>([]);const [history,setHistory]=useState<any[]>([]);const [library,setLibrary]=useState<any>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [search,setSearch]=useState('');const [catalog,setCatalog]=useState<Anime[]>([]);const [genreFilter,setGenreFilter]=useState('');const [expanded,setExpanded]=useState<number|null>(null);const [vibe,setVibe]=useState<VibeData>({genres:[],themes:[],visual:[],lastLikeGenres:[],likes:0,passes:0,total:0});const [pivot,setPivot]=useState<{active:boolean;reason:string|null}>({active:false,reason:null});
- const refresh=useCallback(async()=>{if(!getToken())return;setBusy(true);try{const [p,r,l,v]=await Promise.all([api<{profile:Profile;history:any[]}>('/api/profile'),api<{items:Recommendation[];pivot:{active:boolean;reason:string|null}}>('/api/recommendations?size=8'),api<any>('/api/library'),api<VibeData>('/api/vibe')]);setProfile(p.profile);setHistory(p.history);setDeck(r.items);setPivot(r.pivot??{active:false,reason:null});setLibrary(l);setVibe(v);setError('')}catch(e){setError(String(e));}finally{setBusy(false)}},[]);
+
+function App(){
+ const [tab,setTab]=useState<Tab>('discover');
+ const [profile,setProfile]=useState<Profile|null>(null);
+ const [options,setOptions]=useState<OptionsData>(EMPTY_OPTIONS);
+ const [deck,setDeck]=useState<Recommendation[]>([]);
+ const [history,setHistory]=useState<any[]>([]);
+ const [library,setLibrary]=useState<any>(null);
+ const [busy,setBusy]=useState(false);
+
+ // Discover filters + pagination
+ const [search,setSearch]=useState('');
+ const [genreFilter,setGenreFilter]=useState('');
+ const [themeFilter,setThemeFilter]=useState('');
+ const [demographicFilter,setDemographicFilter]=useState('');
+ const [typeFilter,setTypeFilter]=useState('');
+ const [yearFilter,setYearFilter]=useState('');
+ const [sortFilter,setSortFilter]=useState<SortOption>('default');
+ const [catalogPage,setCatalogPage]=useState(1);
+ const [catalogTotal,setCatalogTotal]=useState(0);
+ const [catalog,setCatalog]=useState<Anime[]>([]);
+
+ const [expanded,setExpanded]=useState<number|null>(null);
+ const [musubiOpen,setMusubiOpen]=useState(false);
+ const [vibe,setVibe]=useState<VibeData>({genres:[],themes:[],visual:[],lastLikeGenres:[],likes:0,passes:0,total:0});
+ const [pivot,setPivot]=useState<{active:boolean;reason:string|null}>({active:false,reason:null});
+
+ const refresh=useCallback(async()=>{
+  if(!getToken())return;
+  setBusy(true);
+  try{
+   const [p,r,l,v]=await Promise.all([
+    api<{profile:Profile;history:any[]}>('/api/profile'),
+    api<{items:Recommendation[];pivot:{active:boolean;reason:string|null}}>('/api/recommendations?size=8'),
+    api<any>('/api/library'),
+    api<VibeData>('/api/vibe')
+   ]);
+   setProfile(p.profile);setHistory(p.history);setDeck(r.items);setPivot(r.pivot??{active:false,reason:null});setLibrary(l);setVibe(v);
+  }catch(e){toast.error(String(e))}finally{setBusy(false)}
+ },[]);
+
  useEffect(()=>{
   let active=true,timer:number|undefined;
   const loadOptions=(attempt=0)=>{
    api<OptionsData>('/api/options')
-    .then(data=>{if(!active)return;setOptions(data);setError('');if(getToken())void refresh()})
+    .then(data=>{if(!active)return;setOptions(data);if(getToken())void refresh()})
     .catch(e=>{
      if(!active)return;
      if(attempt<10){timer=window.setTimeout(()=>loadOptions(attempt+1),800);return}
-     setError('Không tải được danh sách tag từ /api/options: '+String(e)+' — kiểm tra terminal backend và mở /api/health để kiểm tra.');
+     toast.error('Không tải được danh sách tag từ /api/options: '+String(e));
     });
   };
   loadOptions();
   return()=>{active=false;if(timer!==undefined)clearTimeout(timer)};
  },[refresh]);
- useEffect(()=>{if(tab==='discover'&&profile)api<{items:Anime[]}>('/api/anime?limit=32&q='+encodeURIComponent(search)+'&genre='+encodeURIComponent(genreFilter)).then(r=>setCatalog(r.items)).catch(()=>{})},[search,genreFilter,tab,profile?.id,profile?.nsfwEnabled]);
- const create=async(p:Omit<Profile,'id'>)=>{setBusy(true);try{const r=await api<{token:string;profile:Profile}>('/api/profile',{method:'POST',body:JSON.stringify(p)});localStorage.setItem('animatch_session',r.token);setProfile(r.profile);await refresh();setTab('swipe')}catch(e){setError(String(e))}finally{setBusy(false)}};
- const act=async(animeId:number,action:Action)=>{setBusy(true);try{const res=await api<{ok:boolean;unlocked?:Array<{id:number;title:string}>}>('/api/feedback',{method:'POST',body:JSON.stringify({animeId,action})});if(action==='watched'&&res.unlocked?.length){const list=res.unlocked.slice(0,3).map(x=>x.title).join(', ')+(res.unlocked.length>3?` (+${res.unlocked.length-3})`:'');setNotice(`🔓 Đã mở khóa & nạp vào deck: ${list}`);setTimeout(()=>setNotice(''),6500)}await refresh()}catch(e){setError(String(e))}finally{setBusy(false)}};
- const undo=async()=>{setBusy(true);try{await api('/api/feedback/undo',{method:'POST'});await refresh()}catch(e){setError(String(e))}finally{setBusy(false)}};
- const bookmark=async(id:number)=>{try{await api('/api/watchlist/'+id,{method:'POST',body:'{}'});await refresh()}catch(e){setError(String(e))}};
- const libraryTransition=async(id:number,to:'requeue'|'like'|'pass'|'watched')=>{setBusy(true);try{await api(`/api/library/${id}/transition`,{method:'POST',body:JSON.stringify({to})});await refresh()}catch(e){setError(String(e))}finally{setBusy(false)}};
- const removeBookmark=async(id:number)=>{try{await api(`/api/watchlist/${id}`,{method:'DELETE'});await refresh()}catch(e){setError(String(e))}};
- const saveProfile=async(next:Profile)=>{setBusy(true);try{await api('/api/profile',{method:'PUT',body:JSON.stringify(next)});if(!next.nsfwEnabled&&isNsfwTag(genreFilter))setGenreFilter('');await refresh()}catch(e){setError(String(e))}finally{setBusy(false)}};
- const toggleNsfw=()=>{if(!profile||busy)return;const next=!profile.nsfwEnabled;if(next&&!confirm('Xác nhận bạn đủ 18 tuổi để bật NSFW Mode và nạp dữ liệu Hentai / Erotica / Ecchi?'))return;const strip=(xs?:string[])=>next?(xs??[]):(xs??[]).filter(x=>!isNsfwTag(x));void saveProfile({...profile,nsfwEnabled:next,genres:strip(profile.genres),pastGenres:strip(profile.pastGenres),exploreGenres:strip(profile.exploreGenres)})};
- if(!profile)return <><Intro options={options} onCreate={create} busy={busy}/>{error&&<div className="toast" onClick={()=>setError('')}>{error} ✕</div>}</>;
+
+ useEffect(()=>{setCatalogPage(1)},[search,genreFilter,themeFilter,demographicFilter,typeFilter,yearFilter,sortFilter,profile?.nsfwEnabled]);
+
+ useEffect(()=>{
+  if(tab!=='discover'||!profile)return;
+  let active=true;
+  const params=new URLSearchParams({limit:String(DISCOVER_LIMIT),page:String(catalogPage)});
+  if(search.trim())params.set('q',search.trim());
+  if(genreFilter)params.set('genre',genreFilter);
+  if(themeFilter)params.set('theme',themeFilter);
+  if(demographicFilter)params.set('demographic',demographicFilter);
+  if(typeFilter)params.set('type',typeFilter);
+  if(yearFilter)params.set('year',yearFilter);
+  if(sortFilter!=='default')params.set('sort',sortFilter);
+  api<{total:number;items:Anime[]}>('/api/anime?'+params.toString())
+   .then(r=>{if(active){setCatalog(r.items);setCatalogTotal(r.total)}})
+   .catch(()=>{});
+  return()=>{active=false};
+ },[search,genreFilter,themeFilter,demographicFilter,typeFilter,yearFilter,sortFilter,catalogPage,tab,profile?.id,profile?.nsfwEnabled]);
+
+ const nsfwThemeSet=useMemo(()=>new Set(options.nsfwThemes??[]),[options.nsfwThemes]);
+ const create=async(p:Omit<Profile,'id'>)=>{
+  setBusy(true);
+  try{
+   const r=await api<{token:string;profile:Profile}>('/api/profile',{method:'POST',body:JSON.stringify(p)});
+   localStorage.setItem('animatch_session',r.token);
+   setProfile(r.profile);
+   await refresh();
+   setTab('swipe');
+   toast.success(`Chào ${r.profile.displayName}! Deck cá nhân hóa đã sẵn sàng.`);
+  }catch(e){toast.error(String(e))}finally{setBusy(false)}
+ };
+ const act=async(animeId:number,action:Action)=>{
+  setBusy(true);
+  try{
+   const res=await api<{ok:boolean;unlocked?:Array<{id:number;title:string}>}>('/api/feedback',{method:'POST',body:JSON.stringify({animeId,action})});
+   if(action==='watched'&&res.unlocked?.length){
+    const list=res.unlocked.slice(0,3).map(x=>x.title).join(', ')+(res.unlocked.length>3?` (+${res.unlocked.length-3})`:'');
+    toast.success(`🔓 Đã mở khóa & nạp vào deck: ${list}`,{duration:6500});
+   }
+   await refresh();
+  }catch(e){toast.error(String(e))}finally{setBusy(false)}
+ };
+ const undo=async()=>{
+  setBusy(true);
+  try{
+   await api('/api/feedback/undo',{method:'POST'});
+   await refresh();
+   toast.info('Đã hoàn tác lượt quẹt gần nhất');
+  }catch(e){toast.error(String(e))}finally{setBusy(false)}
+ };
+ const bookmark=async(id:number)=>{
+  try{
+   await api('/api/watchlist/'+id,{method:'POST',body:'{}'});
+   await refresh();
+   toast.success('Đã thêm vào Watchlist');
+  }catch(e){toast.error(String(e))}
+ };
+ const libraryTransition=async(id:number,to:'requeue'|'like'|'pass'|'watched')=>{
+  setBusy(true);
+  try{
+   await api(`/api/library/${id}/transition`,{method:'POST',body:JSON.stringify({to})});
+   await refresh();
+   toast.info(to==='requeue'?'Đã đưa lại vào hàng chờ Swipe':`Đã chuyển sang ${to}`);
+  }catch(e){toast.error(String(e))}finally{setBusy(false)}
+ };
+ const removeBookmark=async(id:number)=>{
+  try{
+   await api(`/api/watchlist/${id}`,{method:'DELETE'});
+   await refresh();
+   toast.info('Đã gỡ khỏi Watchlist');
+  }catch(e){toast.error(String(e))}
+ };
+ const saveProfile=async(next:Profile,silent=false)=>{
+  setBusy(true);
+  try{
+   await api('/api/profile',{method:'PUT',body:JSON.stringify(next)});
+   if(!next.nsfwEnabled){
+    if(isNsfwTag(genreFilter))setGenreFilter('');
+    if(isNsfwTag(themeFilter)||nsfwThemeSet.has(themeFilter))setThemeFilter('');
+   }
+   await refresh();
+   if(!silent)toast.success('Đã lưu sở thích · Deck mới đã cập nhật');
+  }catch(e){toast.error(String(e))}finally{setBusy(false)}
+ };
+ const toggleNsfw=()=>{
+  if(!profile||busy)return;
+  const next=!profile.nsfwEnabled;
+  if(next&&!confirm('Xác nhận bạn đủ 18 tuổi để bật NSFW Mode và nạp dữ liệu Hentai / Erotica / Ecchi?'))return;
+  const stripGenres=(xs?:string[])=>next?(xs??[]):(xs??[]).filter(x=>!isNsfwTag(x));
+  const stripThemes=(xs?:string[])=>next?(xs??[]):(xs??[]).filter(x=>!isNsfwTag(x)&&!nsfwThemeSet.has(x));
+  void saveProfile({...profile,nsfwEnabled:next,genres:stripGenres(profile.genres),themes:stripThemes(profile.themes),pastGenres:stripGenres(profile.pastGenres),exploreGenres:stripGenres(profile.exploreGenres)},true).then(()=>{
+   toast.info(next?'Đã bật 18+ NSFW Mode · Mở khóa Genres, Themes & Visual Radar 18+':'Đã tắt 18+ NSFW Mode');
+  });
+ };
+
+ const toaster=<Toaster theme="dark" position="bottom-right" richColors closeButton toastOptions={{className:'animatch-sonner-toast'}}/>;
+ if(!profile)return <MotionConfig reducedMotion="user"><Intro options={options} onCreate={create} busy={busy}/>{toaster}</MotionConfig>;
+
  const visibleGenres=profile.nsfwEnabled?[...new Set([...options.genres,...(options.nsfwGenres??[])])].sort():options.genres;
+ const visibleThemes=profile.nsfwEnabled?[...new Set([...options.themes,...(options.nsfwThemes??[])])].sort((a,b)=>a.localeCompare(b)):options.themes;
+ const popularSubGenres=(options.popularThemes??[]).filter(t=>!visibleGenres.includes(t)).slice(0,20);
+ const counts=profile.nsfwEnabled?(options.nsfwTagCounts??options.tagCounts??{}):(options.tagCounts??{});
+ const popularDiscoverThemes=profile.nsfwEnabled?[...(options.popularNsfwThemes??[]).slice(0,10),...(options.popularThemes??[]).slice(0,6)].filter((v,i,a)=>a.indexOf(v)===i).slice(0,12):(options.popularThemes??options.themes).slice(0,12);
+ const visibleTypes=profile.nsfwEnabled?(options.nsfwTypes?.length?options.nsfwTypes:['TV','Movie','OVA','ONA','Special','TV Short']):(options.types?.length?options.types:['TV','Movie']);
+ const maxYear=Math.min(new Date().getFullYear()+1,options.years?.max??new Date().getFullYear());
+ const recentYears=Array.from({length:7},(_,i)=>maxYear-i).filter(y=>y>=2018);
+ const hasActiveFilters=Boolean(search.trim()||genreFilter||themeFilter||demographicFilter||typeFilter||yearFilter||sortFilter!=='default');
+ const clearDiscoverFilters=()=>{setSearch('');setGenreFilter('');setThemeFilter('');setDemographicFilter('');setTypeFilter('');setYearFilter('');setSortFilter('default');setCatalogPage(1)};
+ const totalPages=Math.max(1,Math.ceil(catalogTotal/DISCOVER_LIMIT));
+ const heroFeatured=deck.length>=3?deck.slice(0,3).map(d=>d.anime):catalog.slice(0,3);
+
+ const expandedAnime=expanded!==null?[...catalog,...deck.map(x=>x.anime),...(library?.liked||[]),...(library?.passed||[]),...(library?.watched||[]),...(library?.watchlist||[])].find(x=>x.id===expanded):null;
  const nav:[Tab,React.ReactNode,string][]=[['discover',<Compass size={19}/>,'Discover'],['swipe',<Flame size={19}/>,'Swipe Mode'],['library',<BookMarked size={19}/>,'My Library'],['profile',<Settings2 size={19}/>,'Preferences'],['benchmark',<ChartColumn size={19}/>,'Benchmark']];
- return <div className="layout"><aside className="sidebar"><Logo/><div className="nav-label">WORKSPACE</div><nav>{nav.map(([k,icon,label])=><button key={k} className={'nav-button '+(tab===k?'active':'')} onClick={()=>setTab(k)}>{icon}<span>{label}</span>{tab===k&&<div className="nav-indicator"/>}</button>)}</nav><div className="sidebar-bottom"><div className="sidebar-note"><span className="mini-dot"/> ENGINE ONLINE <p>Personalized recommendations powered by your taste.</p></div><button className="profile-button" onClick={()=>setTab('profile')}><div className="avatar">{profile.displayName.slice(0,1).toUpperCase()}</div><div><b>{profile.displayName}</b><small>YOUR PROFILE</small></div><ChevronRight size={17}/></button></div></aside><main><div className="topbar"><div className="breadcrumb">ANIMATCH <span>/</span> {tab.toUpperCase()}</div><div className="topbar-right"><button type="button" className={'nsfw-toggle '+(profile.nsfwEnabled?'on':'')} disabled={busy} onClick={toggleNsfw} aria-pressed={Boolean(profile.nsfwEnabled)} title="Bật/tắt chế độ NSFW (18+) để nạp dữ liệu Hentai / Erotica / Ecchi"><span className="nsfw-pill"/><span>18+ NSFW {profile.nsfwEnabled?'ON':'OFF'}</span></button><span className="online"><span className="mini-dot"/> ACTIVE SESSION</span><div className="avatar small">{profile.displayName.slice(0,1).toUpperCase()}</div></div></div><div className="page">
- {tab==='discover'&&<><section className="hero"><div className="hero-copy"><div className="eyebrow">THE DISCOVERY ENGINE</div><h1>Every great story<br/>starts with a <em>match.</em></h1><p>Khám phá hơn 12.000 anime. Tìm theo tên, lọc Genre hoặc để AniMatch chọn thay bạn.</p><button className="primary" onClick={()=>setTab('swipe')}>Discover my matches <ArrowRight size={17}/></button></div><div className="hero-art">✦<span>THE NEXT<br/>OBSESSION</span></div></section><div className="section-head"><div><div className="eyebrow">EXPLORE CATALOG</div><h2>Browse Anime</h2></div><span className="muted">{catalog.length} RESULTS</span></div><div className="filters"><label><Search size={18}/><input placeholder="Search anime titles..." value={search} onChange={e=>setSearch(e.target.value)}/></label><label><SlidersHorizontal size={18}/><select value={genreFilter} onChange={e=>setGenreFilter(e.target.value)}><option value="">All genres</option>{visibleGenres.map(g=><option key={g}>{g}</option>)}</select></label></div><div className="anime-grid">{catalog.map(a=><button className="anime-tile" key={a.id} onClick={()=>setExpanded(a.id)}><Poster anime={a}/></button>)}</div></>}
- {tab==='swipe'&&<SwipeExperience deck={deck} vibe={vibe} pivot={pivot} busy={busy} onAction={act} onUndo={undo} onBookmark={bookmark} historyCount={history.length} renderFranchise={id=><FranchiseNotice animeId={id} onChanged={()=>void refresh()}/>}/>}
- {tab==='library'&&<><div className="section-head"><div><div className="eyebrow">YOUR JOURNEY</div><h1>My <em>Library.</em></h1></div><button className="quiet" onClick={refresh}><RefreshCw size={16}/> Refresh</button></div><div className="stats"><div><b>{history.length}</b><span>SWIPES</span></div><div><b>{library?.liked?.length??0}</b><span>LIKED</span></div><div><b>{library?.watched?.length??0}</b><span>WATCHED</span></div><div><b>{library?.watchlist?.length??0}</b><span>WATCHLIST</span></div></div><PickTonight onBookmark={bookmark}/>{(['liked','passed','watched','watchlist'] as const).map(k=><section key={k} className="library-section"><h2>{k==='liked'?'❤️ Liked Anime':k==='passed'?'✕ Passed Anime':k==='watched'?'✓ Watched Anime':'✧ Watchlist'}</h2><div className="anime-grid">{(library?.[k]??[]).filter(Boolean).map((a:Anime)=><div className="library-item" key={a.id}><button className="anime-tile" onClick={()=>setExpanded(a.id)}><Poster anime={a}/></button><div className="library-tools">{k==='watchlist'?<button onClick={()=>void removeBookmark(a.id)}>Remove watchlist</button>:<><button disabled={busy} onClick={()=>void libraryTransition(a.id,'requeue')}>↻ Back to deck</button>{k!=='passed'&&<button disabled={busy} onClick={()=>void libraryTransition(a.id,'pass')}>✕ Pass</button>}{k==='passed'&&<button disabled={busy} onClick={()=>void libraryTransition(a.id,'like')}>♥ Like</button>}</>}</div></div>)}</div>{!library?.[k]?.length&&<p className="muted">Chưa có anime nào.</p>}</section>)}</>}
- {tab==='profile'&&<ProfileEditor profile={profile} options={options} save={saveProfile} reset={()=>{localStorage.removeItem('animatch_session');location.reload()}} busy={busy}/>}
- {tab==='benchmark'&&<><div className="eyebrow">ALGORITHM LAB</div><h1>Benchmark <em>Suite.</em></h1><p className="muted">Benchmark chuyên sâu chạy độc lập bằng Node.js, không ảnh hưởng tới profile của bạn.</p><div className="benchmark-grid">{[['EYE-CANDY FIRST','Ưu tiên thẩm mỹ, phong cách hình ảnh'],['CONTENT FIRST','Ưu tiên genre, theme và nội dung'],['LAPSED USER','Giả lập người dùng quay lại sau thời gian nghỉ']].map(([a,b],i)=><div className="benchmark-box" key={a}><span>0{i+1} / SCENARIO</span><h2>{a}</h2><p>{b}</p></div>)}</div><div className="why"><b>Chạy bằng CLI</b><pre>npm run benchmark</pre><p>Kết quả nhật ký tuần tự được xuất dạng CSV trong thư mục benchmarks/results. Đây là phản hồi synthetic, không phải hành vi người dùng thật.</p></div></>}
- </div></main>{expanded!==null&&(()=>{const anime=[...catalog,...deck.map(x=>x.anime),...(library?.liked||[]),...(library?.passed||[]),...(library?.watched||[]),...(library?.watchlist||[])].find(x=>x.id===expanded);return anime?<AnimeDetailScreen anime={anime} explanation={deck.find(x=>x.anime.id===expanded)?.explanation} onClose={()=>setExpanded(null)} onBookmark={()=>void bookmark(anime.id)} franchise={<FranchiseNotice animeId={anime.id} onChanged={()=>void refresh()}/>}/>:null})()}{notice&&<div className="toast toast-unlock" onClick={()=>setNotice('')}>{notice} ✕</div>}{error&&<div className="toast" onClick={()=>setError('')}>{error} ✕</div>}</div>}
-function ProfileEditor({profile,options,save,reset,busy}:{profile:Profile;options:OptionsData;save:(p:Profile)=>void;reset:()=>void;busy:boolean}){const [name,setName]=useState(profile.displayName);const [g,setG]=useState(profile.genres);const [themes,setThemes]=useState(profile.themes);const [demographics,setDemographics]=useState(profile.demographics||[]);const [mode,setMode]=useState<DiscoveryMode>(profile.mode);const [length,setLength]=useState(profile.lengthPreference??'all');const [nsfw,setNsfw]=useState(Boolean(profile.nsfwEnabled));useEffect(()=>{setNsfw(Boolean(profile.nsfwEnabled));setG(profile.genres)},[profile.nsfwEnabled,profile.genres]);const tog=(items:string[],set:(v:string[])=>void,s:string)=>set(items.includes(s)?items.filter(x=>x!==s):[...items,s]);const availableGenres=nsfw?[...new Set([...options.genres,...(options.nsfwGenres??[])])].sort():options.genres;const onSwitchNsfw=()=>{const next=!nsfw;if(next&&!confirm('Xác nhận bạn đủ 18 tuổi để bật NSFW Mode?'))return;setNsfw(next);if(!next)setG(old=>old.filter(x=>!isNsfwTag(x)))};return <div className="preferences"><div className="eyebrow">YOUR TASTE DNA</div><h1>Fine-tune your <em>taste.</em></h1><p>Chỉnh genre và phong cách hình ảnh. Thay đổi sẽ áp dụng cho các deck tiếp theo.</p><label className="field">Tên hiển thị<input value={name} onChange={e=>setName(e.target.value)}/></label><div className="nsfw-panel"><div><b>NSFW MODE (18+)</b><p>Khi tắt, toàn bộ anime Hentai / Erotica / Ecchi bị ẩn khỏi Swipe, Discover và Library. Khi bật, dữ liệu 18+ trong database ({options.nsfwCount??0} bộ) sẽ được nạp vào hệ thống gợi ý.</p></div><button type="button" className={'nsfw-toggle '+(nsfw?'on':'')} onClick={onSwitchNsfw} aria-pressed={nsfw}><span className="nsfw-pill"/><span>{nsfw?'ĐANG BẬT':'ĐANG TẮT'}</span></button></div><h3>GENRES</h3><div className="chipset">{availableGenres.map(x=><button className={'chip '+(g.includes(x)?'picked':'')} key={x} onClick={()=>tog(g,setG,x)}>{x}</button>)}</div><h3>THEMES</h3><div className="chipset">{options.themes.map(x=><button className={'chip '+(themes.includes(x)?'picked':'')} key={x} onClick={()=>tog(themes,setThemes,x)}>{x}</button>)}</div><h3>DEMOGRAPHICS</h3><div className="chipset">{options.demographics.map(x=><button className={'chip '+(demographics.includes(x)?'picked':'')} key={x} onClick={()=>tog(demographics,setDemographics,x)}>{x}</button>)}</div><h3>DISCOVERY MODE</h3><div className="chipset">{(['eyecandy','content','lapsed'] as DiscoveryMode[]).map(x=><button type="button" className={'chip '+(mode===x?'picked':'')} key={x} onClick={()=>setMode(x)}>{x==='eyecandy'?'Eye-Candy First':x==='content'?'Content First':'Lapsed User'}</button>)}</div><LengthPicker value={length} onChange={setLength}/><p className="muted">Visual Vibe được hệ thống tự học sau khi Like/Pass, không cần chọn tag thủ công.</p><div className="action-row"><button className="primary" disabled={busy} onClick={()=>save({...profile,displayName:name,mode,genres:nsfw?g:g.filter(x=>!isNsfwTag(x)),themes,demographics,artstyles:profile.artstyles??[],lengthPreference:length,nsfwEnabled:nsfw})}>Save preferences <Check size={17}/></button><button className="quiet" onClick={()=>{if(confirm('Đổi phiên ẩn danh? Lịch sử cũ sẽ không còn truy cập được nếu mất token.'))reset()}}><LogOut size={16}/> New profile</button></div></div>}
+
+ return <MotionConfig reducedMotion="user">
+  <div className="layout">
+   <aside className="sidebar">
+    <Logo onEasterEgg={()=>setMusubiOpen(true)}/>
+    <div className="nav-label">WORKSPACE</div>
+    <nav>{nav.map(([k,icon,label])=><button key={k} type="button" aria-label={label} title={label} className={'nav-button '+(tab===k?'active':'')} onClick={()=>setTab(k)}>
+     {tab===k&&<motion.span layoutId="sidebar-nav-bg" className="nav-active-bg" transition={{type:'spring',stiffness:450,damping:36}}/>}
+     <div className="nav-content">{icon}<span className="nav-label-text">{label}</span></div>
+     {tab===k&&<motion.div layoutId="sidebar-nav-indicator" className="nav-indicator" transition={{type:'spring',stiffness:450,damping:36}}/>}
+    </button>)}</nav>
+    <div className="sidebar-bottom">
+     <div className="sidebar-stats">
+      <div><b>{history.length}</b><span>SWIPES</span></div>
+      <div><b>{library?.liked?.length??0}</b><span>LIKED</span></div>
+      <div><b>{library?.watchlist?.length??0}</b><span>SAVED</span></div>
+     </div>
+     <div className="sidebar-note"><span className="mini-dot"/> {modeLabel(profile.mode).toUpperCase()} <p>Visual DNA + Hybrid TF-IDF đang hoạt động.</p></div>
+     <button className="profile-button" onClick={()=>setTab('profile')}><div className="avatar">{profile.displayName.slice(0,1).toUpperCase()}</div><div><b>{profile.displayName}</b><small>EDIT TASTE DNA</small></div><ChevronRight size={17}/></button>
+    </div>
+   </aside>
+   <main>
+    <div className="topbar">
+     <div className="breadcrumb">ANIMATCH <span>/</span> {tab.toUpperCase()}</div>
+     <div className="topbar-right">
+      <span className="mode-pill-top">{modeLabel(profile.mode)}</span>
+      <button type="button" className={'nsfw-toggle '+(profile.nsfwEnabled?'on':'')} disabled={busy} onClick={toggleNsfw} aria-pressed={Boolean(profile.nsfwEnabled)} title="Bật/tắt chế độ NSFW (18+) để nạp dữ liệu Hentai / Erotica / Ecchi"><span className="nsfw-pill"/><span>18+ NSFW {profile.nsfwEnabled?'ON':'OFF'}</span></button>
+      <span className="online"><span className="mini-dot"/> ACTIVE</span>
+      <div className="avatar small">{profile.displayName.slice(0,1).toUpperCase()}</div>
+     </div>
+    </div>
+    <div className="page">
+     <AnimatePresence mode="wait" initial={false}>
+      <motion.div key={tab} initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-4}} transition={{duration:0.18,ease:EASE_OUT_EXPO}}>
+       {tab==='discover'&&<>
+        <DiscoverHero
+         featured={heroFeatured}
+         totalAnime={(options.totalCount??0)+(profile.nsfwEnabled?(options.nsfwCount??0):0)}
+         totalGenresCount={visibleGenres.length+popularSubGenres.length}
+         onStartSwipe={()=>setTab('swipe')}
+         onInspect={id=>setExpanded(id)}
+        />
+        <div className="section-head"><div><div className="eyebrow">EXPLORE CATALOG</div><h2>Browse Anime</h2></div><span className="muted">{catalogTotal.toLocaleString()} RESULTS{totalPages>1?` · PAGE ${catalogPage}/${totalPages}`:''}</span></div>
+        <div className="discover-filters">
+         <div className="filters-top">
+          <label className="filter-search"><Search size={18}/><input placeholder="Search anime titles..." value={search} onChange={e=>setSearch(e.target.value)}/></label>
+          <label className="filter-select compact"><SlidersHorizontal size={16}/><select aria-label="Sort order" value={sortFilter} onChange={e=>setSortFilter(e.target.value as SortOption)}><option value="default">Catalog order</option><option value="score">Top rated (★)</option><option value="popular">Most popular</option><option value="newest">Newest first</option><option value="title">Title A → Z</option></select></label>
+          {hasActiveFilters&&<button type="button" className="quiet clear-filters" onClick={clearDiscoverFilters}><X size={15}/> Reset</button>}
+         </div>
+         <div className="filters-grid">
+          <label className="filter-select"><select aria-label="Filter by genre" value={genreFilter} onChange={e=>setGenreFilter(e.target.value)}>
+           <option value="">All genres &amp; sub-genres ({visibleGenres.length+popularSubGenres.length})</option>
+           <optgroup label="Core Genres">{visibleGenres.map(g=><option key={'g:'+g} value={g}>{g}{counts[g]?` (${counts[g]})`:''}</option>)}</optgroup>
+           {popularSubGenres.length>0&&<optgroup label="Popular Sub-Genres">{popularSubGenres.map(t=><option key={'sg:'+t} value={t}>{t}{counts[t]?` (${counts[t]})`:''}</option>)}</optgroup>}
+          </select></label>
+          <label className="filter-select"><select aria-label="Filter by theme" value={themeFilter} onChange={e=>setThemeFilter(e.target.value)}>
+           <option value="">All themes ({visibleThemes.length})</option>
+           {(options.popularThemes?.length??0)>0&&<optgroup label="Popular Themes">{(options.popularThemes??[]).slice(0,24).map(t=><option key={'pop:'+t} value={t}>{t}{counts[t]?` (${counts[t]})`:''}</option>)}</optgroup>}
+           {profile.nsfwEnabled&&(options.popularNsfwThemes?.length??0)>0&&<optgroup label="18+ Popular Themes">{(options.popularNsfwThemes??[]).slice(0,24).map(t=><option key={'npop:'+t} value={t}>{t}{counts[t]?` (${counts[t]})`:''}</option>)}</optgroup>}
+           <optgroup label="All Themes (A–Z)">{visibleThemes.map(t=><option key={'all:'+t} value={t}>{t}</option>)}</optgroup>
+          </select></label>
+          <label className="filter-select"><select aria-label="Filter by demographic" value={demographicFilter} onChange={e=>setDemographicFilter(e.target.value)}><option value="">All demographics</option>{options.demographics.map(d=><option key={d} value={d}>{d}</option>)}</select></label>
+          <label className="filter-select"><select aria-label="Filter by type" value={typeFilter} onChange={e=>setTypeFilter(e.target.value)}><option value="">All types</option>{visibleTypes.map(t=><option key={t} value={t}>{t}</option>)}</select></label>
+          <label className="filter-select"><select aria-label="Filter by year" value={yearFilter} onChange={e=>setYearFilter(e.target.value)}>
+           <option value="">All years</option>
+           <optgroup label="By Decade">
+            <option value="2020s">2020s (2020–2029)</option>
+            <option value="2010s">2010s (2010–2019)</option>
+            <option value="2000s">2000s (2000–2009)</option>
+            <option value="1990s">1990s (1990–1999)</option>
+            <option value="classic">Classic (&lt;1990)</option>
+           </optgroup>
+           <optgroup label="Recent Years">
+            {recentYears.map(y=><option key={y} value={String(y)}>{y}</option>)}
+           </optgroup>
+          </select></label>
+         </div>
+         {popularDiscoverThemes.length>0&&<div className="quick-themes">
+          <span className="quick-themes-label">{profile.nsfwEnabled?'HOT 18+ / THEMES:':'HOT SUB-GENRES:'}</span>
+          {popularDiscoverThemes.map(t=><button key={t} type="button" className={'chip mini '+(themeFilter===t?'picked':'')} onClick={()=>setThemeFilter(cur=>cur===t?'':t)}>{t}</button>)}
+         </div>}
+        </div>
+        {catalog.length>0?<div className="anime-grid">{catalog.map(a=><button className="anime-tile" key={a.id} onClick={()=>setExpanded(a.id)}><Poster anime={a}/></button>)}</div>:<div className="empty">Không tìm thấy anime phù hợp với bộ lọc hiện tại.</div>}
+        {totalPages>1&&<div className="pagination-bar">
+         <button type="button" className="quiet" disabled={catalogPage<=1} onClick={()=>setCatalogPage(p=>Math.max(1,p-1))}><ChevronLeft size={16}/> Prev</button>
+         <span className="muted">Trang {catalogPage} / {totalPages} ({catalogTotal.toLocaleString()} anime)</span>
+         <button type="button" className="quiet" disabled={catalogPage>=totalPages} onClick={()=>setCatalogPage(p=>Math.min(totalPages,p+1))}>Next <ChevronRight size={16}/></button>
+        </div>}
+       </>}
+       {tab==='swipe'&&<SwipeExperience deck={deck} vibe={vibe} pivot={pivot} busy={busy} onAction={act} onUndo={undo} onBookmark={bookmark} historyCount={history.length} renderFranchise={id=><FranchiseNotice animeId={id} onChanged={()=>void refresh()}/>}/>}
+       {tab==='library'&&<><div className="section-head"><div><div className="eyebrow">YOUR JOURNEY</div><h1>My <em>Library.</em></h1></div><button className="quiet" onClick={refresh}><RefreshCw size={16}/> Refresh</button></div><div className="stats"><div><b>{history.length}</b><span>SWIPES</span></div><div><b>{library?.liked?.length??0}</b><span>LIKED</span></div><div><b>{library?.watched?.length??0}</b><span>WATCHED</span></div><div><b>{library?.watchlist?.length??0}</b><span>WATCHLIST</span></div></div><PickTonight onBookmark={bookmark}/>{(['liked','passed','watched','watchlist'] as const).map(k=><section key={k} className="library-section"><h2>{k==='liked'?'❤️ Liked Anime':k==='passed'?'✕ Passed Anime':k==='watched'?'✓ Watched Anime':'✧ Watchlist'}</h2><div className="anime-grid">{(library?.[k]??[]).filter(Boolean).map((a:Anime)=><div className="library-item" key={a.id}><button className="anime-tile" onClick={()=>setExpanded(a.id)}><Poster anime={a}/></button><div className="library-tools">{k==='watchlist'?<button onClick={()=>void removeBookmark(a.id)}>Remove watchlist</button>:<><button disabled={busy} onClick={()=>void libraryTransition(a.id,'requeue')}>↻ Back to deck</button>{k!=='passed'&&<button disabled={busy} onClick={()=>void libraryTransition(a.id,'pass')}>✕ Pass</button>}{k==='passed'&&<button disabled={busy} onClick={()=>void libraryTransition(a.id,'like')}>♥ Like</button>}</>}</div></div>)}</div>{!library?.[k]?.length&&<p className="muted">Chưa có anime nào.</p>}</section>)}</>}
+       {tab==='profile'&&<ProfileEditor profile={profile} options={options} save={saveProfile} reset={()=>{localStorage.removeItem('animatch_session');location.reload()}} busy={busy}/>}
+       {tab==='benchmark'&&<><div className="eyebrow">ALGORITHM LAB</div><h1>Benchmark <em>Suite.</em></h1><p className="muted">Benchmark chuyên sâu chạy độc lập bằng Node.js, không ảnh hưởng tới profile của bạn.</p><div className="benchmark-grid">{[['EYE-CANDY FIRST','Ưu tiên thẩm mỹ, phong cách hình ảnh'],['CONTENT FIRST','Ưu tiên genre, theme và nội dung'],['LAPSED USER','Giả lập người dùng quay lại sau thời gian nghỉ']].map(([a,b],i)=><div className="benchmark-box" key={a}><span>0{i+1} / SCENARIO</span><h2>{a}</h2><p>{b}</p></div>)}</div><div className="why"><b>Chạy bằng CLI</b><pre>npm run benchmark</pre><p>Kết quả nhật ký tuần tự được xuất dạng CSV trong thư mục benchmarks/results. Đây là phản hồi synthetic, không phải hành vi người dùng thật.</p></div></>}
+      </motion.div>
+     </AnimatePresence>
+    </div>
+   </main>
+   <AnimatePresence>
+    {expandedAnime&&<AnimeDetailScreen key={expandedAnime.id} anime={expandedAnime} explanation={deck.find(x=>x.anime.id===expandedAnime.id)?.explanation} onClose={()=>setExpanded(null)} onBookmark={()=>void bookmark(expandedAnime.id)} franchise={<FranchiseNotice animeId={expandedAnime.id} onChanged={()=>void refresh()}/>}/>}
+   </AnimatePresence>
+   <AnimatePresence>
+    {musubiOpen&&<MusubiPortal key="musubi-portal" apiFetch={api} displayName={profile.displayName} onExit={()=>setMusubiOpen(false)}/>}
+   </AnimatePresence>
+   {toaster}
+  </div>
+ </MotionConfig>;
+}
+
+function ProfileEditor({profile,options,save,reset,busy}:{profile:Profile;options:OptionsData;save:(p:Profile)=>void;reset:()=>void;busy:boolean}){
+ const [name,setName]=useState(profile.displayName);
+ const [g,setG]=useState(profile.genres);
+ const [themes,setThemes]=useState(profile.themes);
+ const [demographics,setDemographics]=useState(profile.demographics||[]);
+ const [mode,setMode]=useState<DiscoveryMode>(profile.mode);
+ const [length,setLength]=useState(profile.lengthPreference??'all');
+ const [nsfw,setNsfw]=useState(Boolean(profile.nsfwEnabled));
+ const nsfwThemeSet=useMemo(()=>new Set(options.nsfwThemes??[]),[options.nsfwThemes]);
+
+ useEffect(()=>{
+  setNsfw(Boolean(profile.nsfwEnabled));
+  setG(profile.genres);
+  setThemes(profile.themes);
+  setDemographics(profile.demographics||[]);
+ },[profile.nsfwEnabled,profile.genres,profile.themes,profile.demographics]);
+
+ const tog=(items:string[],set:(v:string[])=>void,s:string)=>set(items.includes(s)?items.filter(x=>x!==s):[...items,s]);
+ const onSwitchNsfw=()=>{
+  const next=!nsfw;
+  if(next&&!confirm('Xác nhận bạn đủ 18 tuổi để bật NSFW Mode?'))return;
+  setNsfw(next);
+  if(!next){
+   setG(old=>old.filter(x=>!isNsfwTag(x)));
+   setThemes(old=>old.filter(x=>!isNsfwTag(x)&&!nsfwThemeSet.has(x)));
+  }
+ };
+
+ return <div className="preferences">
+  <div className="eyebrow">YOUR TASTE DNA</div>
+  <h1>Fine-tune your <em>taste.</em></h1>
+  <p>Chọn từ 60+ thể loại &amp; sub-genre phân nhóm trực quan, cùng Demographics và chế độ gợi ý. Thay đổi áp dụng ngay cho các deck tiếp theo.</p>
+  <label className="field">Tên hiển thị<input value={name} onChange={e=>setName(e.target.value)}/></label>
+  <div className="nsfw-panel"><div><b>NSFW MODE (18+)</b><p>Khi tắt, toàn bộ anime Hentai / Erotica / Ecchi và các Themes 18+ bị ẩn khỏi Swipe, Discover và Library. Khi bật, dữ liệu 18+ trong database ({options.nsfwCount??0} bộ) cùng nhóm thể loại 18+ chi tiết sẽ được mở khóa.</p></div><button type="button" className={'nsfw-toggle '+(nsfw?'on':'')} onClick={onSwitchNsfw} aria-pressed={nsfw}><span className="nsfw-pill"/><span>{nsfw?'ĐANG BẬT':'ĐANG TẮT'}</span></button></div>
+
+  <RichGenrePicker options={options} selectedGenres={g} selectedThemes={themes} onChangeGenres={setG} onChangeThemes={setThemes} nsfwEnabled={nsfw}/>
+
+  <div className="pref-section-card">
+   <h3>DEMOGRAPHICS · {demographics.length} SELECTED</h3>
+   <div className="chipset">{options.demographics.map(x=><button type="button" className={'chip '+(demographics.includes(x)?'picked':'')} key={x} onClick={()=>tog(demographics,setDemographics,x)}>{x}</button>)}</div>
+  </div>
+  <div className="pref-section-card">
+   <h3>DISCOVERY MODE</h3>
+   <div className="chipset">{(['eyecandy','content','lapsed'] as DiscoveryMode[]).map(x=><button type="button" className={'chip '+(mode===x?'picked':'')} key={x} onClick={()=>setMode(x)}>{modeLabel(x)}</button>)}</div>
+   <LengthPicker value={length} onChange={setLength}/>
+   <p className="muted" style={{marginBottom:0}}>Visual Vibe (Style, Palette, Lighting, Tone, Era) được hệ thống tự học từ SigLIP &amp; poster sau mỗi lượt Like/Pass.</p>
+  </div>
+  <div className="action-row"><motion.button whileTap={{scale:0.97}} className="primary" disabled={busy} onClick={()=>save({...profile,displayName:name,mode,genres:nsfw?g:g.filter(x=>!isNsfwTag(x)),themes:nsfw?themes:themes.filter(x=>!isNsfwTag(x)&&!nsfwThemeSet.has(x)),demographics,artstyles:profile.artstyles??[],lengthPreference:length,nsfwEnabled:nsfw})}>Save preferences <Check size={17}/></motion.button><button className="quiet" onClick={()=>{if(confirm('Đổi phiên ẩn danh? Lịch sử cũ sẽ không còn truy cập được nếu mất token.'))reset()}}><LogOut size={16}/> New profile</button></div>
+ </div>;
+}
+
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

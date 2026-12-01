@@ -75,3 +75,43 @@ ALTER TABLE anime ADD COLUMN IF NOT EXISTS scored_by INTEGER;
 ALTER TABLE anime ADD COLUMN IF NOT EXISTS banner_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE anime ADD COLUMN IF NOT EXISTS visual_palette TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS nsfw_enabled BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS musubi_yomi_cache (
+ cache_key TEXT PRIMARY KEY,
+ payload JSONB NOT NULL,
+ fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS musubi_yomi_feedback (
+ id BIGSERIAL PRIMARY KEY,
+ profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ yomi_id INTEGER NOT NULL CHECK (yomi_id > 0),
+ action TEXT NOT NULL CHECK (action IN ('want','pass','read')),
+ format TEXT NOT NULL DEFAULT 'MANGA',
+ title TEXT NOT NULL DEFAULT '',
+ genres TEXT[] NOT NULL DEFAULT '{}',
+ themes TEXT[] NOT NULL DEFAULT '{}',
+ image_url TEXT NOT NULL DEFAULT '',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS musubi_yomi_feedback_profile_idx ON musubi_yomi_feedback(profile_id, id DESC);
+CREATE TABLE IF NOT EXISTS musubi_yomi_reviews (
+ id BIGSERIAL PRIMARY KEY,
+ profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ yomi_id INTEGER NOT NULL CHECK (yomi_id > 0),
+ author_name TEXT NOT NULL DEFAULT 'Reader',
+ score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 100),
+ summary TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS musubi_yomi_reviews_yomi_idx ON musubi_yomi_reviews(yomi_id, id DESC);
+CREATE TABLE IF NOT EXISTS musubi_domain_feedback (
+ id BIGSERIAL PRIMARY KEY,
+ profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ domain TEXT NOT NULL CHECK (domain IN ('oto','play','tabi')),
+ item_id TEXT NOT NULL,
+ action TEXT NOT NULL,
+ title TEXT NOT NULL DEFAULT '',
+ tags TEXT[] NOT NULL DEFAULT '{}',
+ meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS musubi_domain_fb_idx ON musubi_domain_feedback(profile_id, domain, id DESC);

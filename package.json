@@ -16,15 +16,18 @@
     "enrich:fetch": "node anilist_enrich.mjs fetch data/anime.csv anilist_enriched.jsonl",
     "enrich:merge": "node anilist_enrich.mjs merge data/anime.csv anilist_enriched.jsonl data/anime_enriched.csv",
     "hentai:fetch": "node scripts/fetch-hentai.mjs",
+    "hentai:visual": "python scripts/extract-visual-metadata.py --input data/hentai.csv --output data/hentai.csv --mode full --merge-emb",
     "hentai:import": "tsx scripts/import-anime.ts data/hentai.csv",
     "benchmark": "tsx benchmarks/run.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --tsconfig tsconfig.base.json --test tests/*.test.ts",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.11.13",
     "concurrently": "^9.1.2",
     "tsx": "^4.19.2",
-    "typescript": "^5.8.3",
-    "@types/node": "^22.15.0",
-    "@types/pg": "^8.11.13"
+    "typescript": "^5.8.3"
   }
 }
