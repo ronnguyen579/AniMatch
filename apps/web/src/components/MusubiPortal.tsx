@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, animate, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -15,7 +15,6 @@ import {
   GitBranch,
   Heart,
   LayoutGrid,
-  Lock,
   MapPin,
   MessageSquareQuote,
   Music,
@@ -23,7 +22,6 @@ import {
   RotateCcw,
   Send,
   Sparkles,
-  Star,
   ThumbsUp,
   Tv,
   Users,
@@ -39,6 +37,13 @@ import {
   type YomiReview,
 } from '@animatch/shared';
 import { OtoMatchView, PlayMatchView, TabiMatchView } from './MusubiDomains';
+import {
+  MusubiSwipeCardStack,
+  applyOptimisticRadarAxes,
+  stopSwipeDrag,
+  useMusubiSwipe,
+  type SwipeDirection,
+} from './MusubiSwipeDeck';
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -48,20 +53,18 @@ interface MusubiPortalProps {
   onExit: () => void;
 }
 
-function CfBreakdownPanel({ cf, compact = false }: { cf: YomiCfBreakdown; compact?: boolean }) {
+function CfBreakdownPanel({ cf }: { cf: YomiCfBreakdown }) {
   return (
-    <div className={'cf-panel ' + (compact ? 'compact' : '')}>
+    <div className="cf-panel">
       <div className="cf-panel-head">
-        <span className="musubi-eyebrow" style={{ margin: 0 }}>
-          COLLABORATIVE FILTERING · EXPLANATION
-        </span>
-        <span className="cf-method-pill">{cf.methodLabel}</span>
+        <h4>Collaborative Filtering</h4>
+        <span className="cf-method-label">{cf.methodLabel}</span>
       </div>
       <p className="cf-detailed-text">{cf.detailedReason}</p>
       <div className="cf-meters">
         <div className="cf-meter-row">
           <span>
-            <Users size={12} /> Community CF
+            <Users size={12} strokeWidth={1.5} /> Community CF
           </span>
           <div className="cf-meter-track">
             <div className="cf-meter-fill community" style={{ width: `${Math.max(4, cf.communityCfScore)}%` }} />
@@ -70,10 +73,10 @@ function CfBreakdownPanel({ cf, compact = false }: { cf: YomiCfBreakdown; compac
         </div>
         <div className="cf-meter-row">
           <span>
-            <GitBranch size={12} /> Local User-KNN
+            <GitBranch size={12} strokeWidth={1.5} /> Local User-KNN
           </span>
           <div className="cf-meter-track">
-            <div className="cf-meter-fill knn" style={{ width: `${Math.max(4, cf.localKnnScore)}%` }} />
+            <div className="cf-meter-fill" style={{ width: `${Math.max(4, cf.localKnnScore)}%` }} />
           </div>
           <b>
             {cf.localNeighborCount > 0
@@ -83,10 +86,10 @@ function CfBreakdownPanel({ cf, compact = false }: { cf: YomiCfBreakdown; compac
         </div>
         <div className="cf-meter-row">
           <span>
-            <Sparkles size={12} /> Anime DNA Bridge
+            <Sparkles size={12} strokeWidth={1.5} /> Anime DNA Bridge
           </span>
           <div className="cf-meter-track">
-            <div className="cf-meter-fill dna" style={{ width: `${Math.max(4, cf.dnaAlignmentScore)}%` }} />
+            <div className="cf-meter-fill" style={{ width: `${Math.max(4, cf.dnaAlignmentScore)}%` }} />
           </div>
           <b>{cf.dnaAlignmentScore}%</b>
         </div>
@@ -94,7 +97,7 @@ function CfBreakdownPanel({ cf, compact = false }: { cf: YomiCfBreakdown; compac
       {cf.evidence.length > 0 && (
         <ul className="cf-evidence-list">
           {cf.evidence.map((ev, idx) => (
-            <li key={`${ev.kind}-${idx}`} className={`cf-ev kind-${ev.kind}`}>
+            <li key={`${ev.kind}-${idx}`} className="cf-ev">
               <strong>{ev.label}</strong>
               <small>{ev.detail}</small>
             </li>
@@ -108,7 +111,7 @@ function CfBreakdownPanel({ cf, compact = false }: { cf: YomiCfBreakdown; compac
 function ReviewList({
   reviews,
   limit,
-  emptyText = 'Chưa có bài review nào được ghi nhận cho tác phẩm này. Hãy là người đầu tiên viết cảm nhận!',
+  emptyText = 'Chưa có bài review nào cho tác phẩm này. Hãy là người đầu tiên chia sẻ cảm nhận.',
 }: {
   reviews: YomiReview[];
   limit?: number;
@@ -119,7 +122,7 @@ function ReviewList({
   return (
     <div className="review-list">
       {shown.map((rev) => (
-        <article key={`${rev.source}-${rev.id}`} className={'review-card ' + (rev.source === 'Local' ? 'local' : '')}>
+        <article key={`${rev.source}-${rev.id}`} className="review-card">
           <header className="review-card-head">
             <div className="review-author">
               {rev.authorAvatar ? (
@@ -130,7 +133,7 @@ function ReviewList({
               <div>
                 <strong>{rev.author}</strong>
                 <small>
-                  {rev.source === 'Local' ? 'AniMatch / Musubi Reader' : 'AniList Community'}
+                  {rev.source === 'Local' ? 'Musubi Reader' : 'AniList Community'}
                   {rev.createdAt ? ` · ${rev.createdAt}` : ''}
                 </small>
               </div>
@@ -139,7 +142,7 @@ function ReviewList({
               <span className="review-score-pill">{rev.score}/100</span>
               {rev.rating > 0 && (
                 <span className="review-helpful">
-                  <ThumbsUp size={10} /> {rev.rating}
+                  <ThumbsUp size={10} strokeWidth={1.5} /> {rev.rating}
                 </span>
               )}
             </div>
@@ -147,7 +150,7 @@ function ReviewList({
           <p className="review-summary">“{rev.summary}”</p>
           {rev.siteUrl && (
             <a className="review-link" href={rev.siteUrl} target="_blank" rel="noopener noreferrer">
-              Đọc toàn bộ review trên AniList <ExternalLink size={11} />
+              Đọc toàn bộ trên AniList <ExternalLink size={11} strokeWidth={1.5} />
             </a>
           )}
         </article>
@@ -156,61 +159,38 @@ function ReviewList({
   );
 }
 
+/** Gallery-style Manga / Light Novel Card — clean cover, caption below. */
 function YomiCard({ item, onSelect }: { item: YomiItem; onSelect: (item: YomiItem) => void }) {
   const isNovel = item.format === 'NOVEL';
   return (
-    <motion.button
-      type="button"
-      className="yomi-card"
-      whileHover={{ y: -4 }}
-      whileTap={{ scale: 0.985 }}
-      onClick={() => onSelect(item)}
-    >
+    <button type="button" className="yomi-card" onClick={() => onSelect(item)}>
       <div className="yomi-poster">
         {item.imageUrl ? (
           <img src={item.imageUrl} alt={item.title} loading="lazy" decoding="async" />
         ) : (
           <div className="yomi-poster-fallback">
-            <BookOpen size={34} />
+            <BookOpen size={28} strokeWidth={1.25} />
           </div>
         )}
-        <div className="yomi-scrim" />
         <div className="yomi-top-badges">
           <span className={'yomi-format ' + (isNovel ? 'novel' : 'manga')}>{item.formatLabel}</span>
-          <span className="yomi-match">{item.matchScore}% CF</span>
-        </div>
-        {item.score !== null && (
-          <span className="yomi-score">
-            <Star size={10} fill="currentColor" /> {item.score.toFixed(1)}
-          </span>
-        )}
-        <div className="yomi-overlay">
-          {item.cf.totalCommunityVotes > 0 ? (
-            <span className="yomi-source-chip">
-              <Users size={11} /> +{item.cf.totalCommunityVotes} độc giả đề xuất
-            </span>
-          ) : item.sourceAnimeTitle ? (
-            <span className="yomi-source-chip">
-              <GitBranch size={11} /> Từ: {item.sourceAnimeTitle}
-            </span>
-          ) : null}
-          <h4>{item.title}</h4>
-          <span className="yomi-meta">
-            {item.year ?? '—'}
-            {item.volumes ? ` · ${item.volumes} vol` : ''}
-            {item.chapters ? ` · ${item.chapters} ch` : ''}
-            {item.reviews.length ? ` · 💬 ${item.reviews.length}` : ''}
-          </span>
-          <div className="yomi-tags">
-            {(item.matchedTags.length ? item.matchedTags : item.genres).slice(0, 3).map((tag) => (
-              <span key={tag} className="yomi-tag">
-                {tag}
-              </span>
-            ))}
-          </div>
+          <span className="yomi-match">{item.matchScore}%</span>
         </div>
       </div>
-    </motion.button>
+      <div className="yomi-card-caption">
+        <h4>{item.title}</h4>
+        <span className="yomi-card-sub">
+          {item.score !== null ? `★ ${item.score.toFixed(1)} · ` : ''}
+          {item.year ?? '—'}
+          {item.volumes ? ` · ${item.volumes} vol` : ''}
+        </span>
+        {item.cf.totalCommunityVotes > 0 ? (
+          <span className="yomi-card-source">+{item.cf.totalCommunityVotes} độc giả đề xuất</span>
+        ) : item.sourceAnimeTitle ? (
+          <span className="yomi-card-source">Từ: {item.sourceAnimeTitle}</span>
+        ) : null}
+      </div>
+    </button>
   );
 }
 
@@ -256,35 +236,35 @@ function OfficialReadingChannels({ item }: { item: YomiItem }) {
             {links.map((link) => (
               <a
                 key={`${link.url}-${link.language}`}
-                className={'streaming-card lang-' + link.language}
+                className="streaming-card"
                 href={link.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`${link.name} · ${link.languageLabel} (Bản quyền chính thống)`}
               >
-                <span className="streaming-dot" style={link.color ? { background: link.color } : undefined} />
+                <span className="streaming-dot" />
                 <span className="streaming-main">
                   <strong>{link.name}</strong>
                   <small>{link.notes ? `${link.notes} · Official` : 'Official Licensed'}</small>
                 </span>
                 <span className={'stream-lang ' + link.language}>{link.languageLabel}</span>
-                <ExternalLink size={14} className="streaming-ext" />
+                <ExternalLink size={13} strokeWidth={1.5} className="streaming-ext" />
               </a>
             ))}
           </div>
         </>
       ) : (
         <div className="streaming-empty">
-          <BookOpen size={16} />
-          <span>AniList chưa gắn link đọc trực tiếp cho bộ này — bạn có thể tìm nhanh trên các nhà phát hành bản quyền JP/EN bên dưới.</span>
+          <BookOpen size={15} strokeWidth={1.5} />
+          <span>AniList chưa gắn link đọc trực tiếp cho bộ này — tìm nhanh trên các nhà phát hành bản quyền JP/EN bên dưới.</span>
         </div>
       )}
       <div className="streaming-quick">
-        <span>Tìm nhanh trên trang bản quyền (JP → EN):</span>
+        <span>Tìm nhanh (JP → EN):</span>
         <div className="streaming-quick-links">
           {quickOfficial.map((q) => (
             <a key={q.label} href={q.href} target="_blank" rel="noopener noreferrer">
-              {q.label} <ExternalLink size={12} />
+              {q.label} <ExternalLink size={11} strokeWidth={1.5} />
             </a>
           ))}
         </div>
@@ -334,7 +314,7 @@ function YomiDetailModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.18 }}
+      transition={{ duration: 0.16 }}
     >
       <motion.section
         className="yomi-modal"
@@ -342,15 +322,15 @@ function YomiDetailModal({
         aria-modal="true"
         aria-label={`Chi tiết ${item.title}`}
         onClick={(e) => e.stopPropagation()}
-        initial={{ opacity: 0, y: 24, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 16, scale: 0.98 }}
-        transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 12 }}
+        transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
       >
         <header className="yomi-modal-head">
-          <span>結び MUSUBI · YOMIMATCH ({item.formatLabel.toUpperCase()})</span>
-          <button type="button" onClick={onClose} aria-label="Đóng chi tiết">
-            <X size={16} /> Đóng
+          <span>結び MUSUBI · YOMIMATCH · {item.formatLabel.toUpperCase()}</span>
+          <button type="button" className="quiet" onClick={onClose} aria-label="Đóng chi tiết">
+            <X size={14} strokeWidth={1.5} /> Đóng
           </button>
         </header>
         <div className="yomi-modal-hero">
@@ -359,12 +339,11 @@ function YomiDetailModal({
               <img src={item.imageUrl} alt={item.title} />
             ) : (
               <div className="yomi-poster-fallback">
-                <BookOpen size={42} />
+                <BookOpen size={36} strokeWidth={1.25} />
               </div>
             )}
           </div>
           <div className="yomi-modal-copy">
-            <span className="musubi-eyebrow">{item.cf.methodLabel.toUpperCase()}</span>
             <h2>{item.title}</h2>
             {item.titleNative && <p className="yomi-native">{item.titleNative}</p>}
             <div className="yomi-facts">
@@ -375,9 +354,11 @@ function YomiDetailModal({
               {item.volumes && <span>{item.volumes} tập</span>}
               {item.chapters && <span>{item.chapters} chương</span>}
             </div>
-            <blockquote className="yomi-hook-quote">“{item.hook}”</blockquote>
+            <blockquote className="editorial-quote">
+              <p>“{item.hook}”</p>
+            </blockquote>
             <a className="musubi-primary-btn" href={item.siteUrl} target="_blank" rel="noopener noreferrer">
-              Mở trang chính thức trên AniList <ExternalLink size={15} />
+              Mở trang chính thức trên AniList <ExternalLink size={14} strokeWidth={1.5} />
             </a>
           </div>
         </div>
@@ -387,19 +368,19 @@ function YomiDetailModal({
 
           <div className="yomi-modal-section">
             <h3>
-              <BookOpen size={16} /> Kênh đọc bản quyền chính thống (JP · EN)
+              <BookOpen size={16} strokeWidth={1.5} /> Kênh đọc bản quyền chính thống (JP · EN)
             </h3>
             <OfficialReadingChannels item={item} />
           </div>
 
           <div className="yomi-modal-section">
             <h3>
-              <MessageSquareQuote size={16} /> Reader Reviews ({item.reviews.length})
+              <MessageSquareQuote size={16} strokeWidth={1.5} /> Reader Reviews ({item.reviews.length})
             </h3>
             <ReviewList reviews={item.reviews} />
             <form className="review-composer" onSubmit={(e) => void handleSubmit(e)}>
               <div className="review-composer-top">
-                <strong>Viết review của bạn cho cộng đồng YomiMatch</strong>
+                <strong>Viết cảm nhận của bạn</strong>
                 <label className="review-score-input">
                   Điểm: <b>{revScore}/100</b>
                   <input
@@ -414,23 +395,21 @@ function YomiDetailModal({
               </div>
               <textarea
                 rows={3}
-                placeholder="Chia sẻ ngắn cảm nhận của bạn (nhịp truyện, chiều sâu nhân vật, artstyle, lý do nên đọc...)"
+                placeholder="Chia sẻ ngắn cảm nhận của bạn (nhịp truyện, chiều sâu nhân vật, mỹ thuật, lý do nên đọc...)"
                 value={revText}
                 onChange={(e) => setRevText(e.target.value)}
                 maxLength={1200}
               />
-              <button
-                type="submit"
-                className="musubi-primary-btn"
-                disabled={submitting || revText.trim().length < 6}
-              >
-                <Send size={14} /> {submitting ? 'Đang gửi…' : 'Đăng review'}
-              </button>
+              <div>
+                <button type="submit" className="musubi-primary-btn" style={{ marginTop: 0 }} disabled={submitting || revText.trim().length < 6}>
+                  <Send size={13} strokeWidth={1.5} /> {submitting ? 'Đang gửi…' : 'Đăng review'}
+                </button>
+              </div>
             </form>
           </div>
 
           <div className="yomi-modal-section">
-            <h3>Full Synopsis</h3>
+            <h3>Synopsis</h3>
             <p className="full-synopsis">{item.synopsis || 'Chưa có mô tả cho tác phẩm này.'}</p>
             <div className="yomi-modal-tags-wrap">
               {item.genres.map((g) => (
@@ -484,14 +463,7 @@ function YomiVibeRadar({
   return (
     <section className="vibe-card yomi-vibe-radar">
       <div className="vibe-header">
-        <div>
-          <span className="musubi-eyebrow" style={{ marginBottom: 4 }}>
-            LIVE YOMI TASTE DNA
-          </span>
-          <h3>
-            Yomi Radar <span className="vibe-live">● LIVE</span>
-          </h3>
-        </div>
+        <h3>Yomi Radar</h3>
         <span className="vibe-count">
           {n} {tab === 'genres' ? 'GENRES' : tab === 'themes' ? 'THEMES' : 'FORMATS'}
         </span>
@@ -510,7 +482,7 @@ function YomiVibeRadar({
               <motion.span
                 layoutId="yomi-radar-tab-pill"
                 className="radar-tab-pill yomi-pill"
-                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 36 }}
               />
             )}
             <span className="radar-tab-label">{label}</span>
@@ -522,84 +494,45 @@ function YomiVibeRadar({
           <motion.div
             key={`yempty-${tab}`}
             className="vibe-empty"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
           >
-            <div className="vibe-ghost" style={{ color: '#fb7185' }}>
+            <div className="vibe-ghost" style={{ fontFamily: 'var(--font-jp)' }}>
               結び
             </div>
-            <p>
-              Quẹt <strong>Muốn đọc</strong>, <strong>Đã đọc</strong> hoặc <strong>Skip</strong> vài bộ Manga/Light Novel — Yomi Radar sẽ vẽ gu đọc và tái xếp hạng deck ngay lập tức.
-            </p>
+            <p>Quẹt Muốn đọc, Đã đọc hoặc Skip vài bộ Manga / Light Novel để Yomi Radar phác họa gu đọc của bạn.</p>
           </motion.div>
         ) : (
-          <motion.div
-            key={`ychart-${tab}`}
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-          >
+          <motion.div key={`ychart-${tab}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
             <svg
               viewBox="0 0 360 336"
               className="vibe-svg"
               role="img"
               aria-label={`yomi ${tab} radar: ${axes.map((a) => `${a.name}: ${a.score.toFixed(1)}`).join(', ')}`}
             >
-              <defs>
-                <radialGradient id="yomi-poly-fill" cx="50%" cy="50%" r="60%">
-                  <stop offset="0%" stopColor="#fb7185" stopOpacity="0.52" />
-                  <stop offset="100%" stopColor="#9f1239" stopOpacity="0.16" />
-                </radialGradient>
-              </defs>
               {[0.25, 0.5, 0.75, 1].map((t) => (
-                <polygon
-                  key={t}
-                  points={ring(t)}
-                  fill="none"
-                  stroke="#4e3d52"
-                  strokeWidth="1"
-                  opacity={t === 1 ? 0.85 : 0.45}
-                />
+                <polygon key={t} points={ring(t)} fill="none" stroke="rgba(244,242,236,0.12)" strokeWidth="0.75" />
               ))}
               {axes.map((a, i) => {
                 const [x, y] = xy(i, r);
-                return (
-                  <line
-                    key={a.name}
-                    x1={cx}
-                    y1={cy}
-                    x2={x}
-                    y2={y}
-                    stroke="#5a455d"
-                    strokeDasharray={i % 2 === 0 ? undefined : '2 2'}
-                  />
-                );
+                return <line key={a.name} x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(244,242,236,0.09)" strokeWidth="0.75" />;
               })}
               {n >= 3 ? (
                 <motion.polygon
                   key={axes.map((a) => `${a.name}:${a.score}`).join('|')}
-                  className="vibe-shape"
-                  initial={{ opacity: 0.4, scale: 0.86 }}
+                  initial={{ opacity: 0.4, scale: 0.88 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+                  transition={{ type: 'spring', stiffness: 280, damping: 26 }}
                   style={{ transformOrigin: `${cx}px ${cy}px` }}
                   points={points.map((x) => x.join(',')).join(' ')}
-                  stroke="#fda4af"
-                  strokeWidth="2.2"
-                  fill="url(#yomi-poly-fill)"
+                  stroke="#c83e37"
+                  strokeWidth="1.5"
+                  fill="rgba(200,62,55,0.16)"
                 />
               ) : n === 2 ? (
-                <line
-                  stroke="#fda4af"
-                  strokeWidth="3"
-                  x1={points[0][0]}
-                  y1={points[0][1]}
-                  x2={points[1][0]}
-                  y2={points[1][1]}
-                />
+                <line stroke="#c83e37" strokeWidth="2" x1={points[0][0]} y1={points[0][1]} x2={points[1][0]} y2={points[1][1]} />
               ) : null}
               {axes.map((a, i) => {
                 const [x, y] = points[i];
@@ -608,23 +541,15 @@ function YomiVibeRadar({
                 const anchor = cos > 0.25 ? 'start' : cos < -0.25 ? 'end' : 'middle';
                 return (
                   <g key={a.name}>
-                    <circle
-                      className="vibe-dot"
-                      cx={x}
-                      cy={y}
-                      r="4.8"
-                      fill="#8ff5c6"
-                      stroke="#13121f"
-                      strokeWidth="1.5"
-                    />
+                    <rect x={x - 2.5} y={y - 2.5} width="5" height="5" fill="#f4f2ec" />
                     <text
                       x={lx}
                       y={ly}
-                      fill="#f5e6ef"
+                      fill="#9c9992"
                       textAnchor={anchor}
                       dominantBaseline="middle"
                       fontSize="9.5"
-                      fontWeight="600"
+                      fontFamily="JetBrains Mono, monospace"
                     >
                       {a.name.slice(0, 18)}
                     </text>
@@ -639,12 +564,7 @@ function YomiVibeRadar({
                   <div className="radar-bar-row" key={a.name}>
                     <span className="radar-bar-name">{a.name}</span>
                     <div className="radar-bar-track">
-                      <motion.div
-                        className="radar-bar-fill theme"
-                        initial={{ width: 0 }}
-                        animate={{ width: `${pct}%` }}
-                        transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                      />
+                      <div className="radar-bar-fill" style={{ width: `${pct}%` }} />
                     </div>
                     <span className="radar-bar-val">+{a.score.toFixed(1)}</span>
                   </div>
@@ -653,7 +573,7 @@ function YomiVibeRadar({
             </div>
             <div className="vibe-foot">
               <span>
-                ♥ {feedbackStats.wants} WANT · ✓ {feedbackStats.reads} READ · ✕ {feedbackStats.passes} SKIP
+                {feedbackStats.wants} WANT · {feedbackStats.reads} READ · {feedbackStats.passes} SKIP
               </span>
               <span>LIVE RE-RANKING</span>
             </div>
@@ -669,6 +589,7 @@ function YomiSwipeStage({
   radar,
   feedbackStats,
   busy,
+  modalOpen,
   onAction,
   onUndo,
   onOpenDetail,
@@ -677,68 +598,50 @@ function YomiSwipeStage({
   radar: YomiBridgeResponse['yomiRadar'];
   feedbackStats: YomiBridgeResponse['feedbackStats'];
   busy: boolean;
+  modalOpen: boolean;
   onAction: (item: YomiItem, action: YomiAction) => Promise<void>;
   onUndo: () => Promise<void>;
   onOpenDetail: (item: YomiItem) => void;
 }) {
   const card = deck[0];
+  const nextCard = deck[1];
   const [blindHook, setBlindHook] = useState(false);
   const [peekRevealed, setPeekRevealed] = useState(false);
-  const locked = useRef(false);
 
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const rotate = useTransform(x, [-260, 0, 260], [-14, 0, 14]);
-  const wantOpacity = useTransform(x, [22, 100], [0, 1]);
-  const passOpacity = useTransform(x, [-22, -100], [0, 1]);
-  const readOpacity = useTransform(y, [-22, -100], [0, 1]);
+  // Preload & decode next 3 Yomi cover images so swipes transition at 0ms.
+  const preloadKey = deck
+    .slice(1, 4)
+    .map((x) => x.id)
+    .join(',');
+  useEffect(() => {
+    for (const next of deck.slice(1, 4)) {
+      if (!next.imageUrl) continue;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = next.imageUrl;
+      if (typeof img.decode === 'function') img.decode().catch(() => {});
+    }
+  }, [preloadKey]);
 
   useEffect(() => {
-    x.set(0);
-    y.set(0);
     setPeekRevealed(false);
-    locked.current = false;
-  }, [card?.id, x, y]);
+  }, [card?.id]);
 
-  const snapBack = useCallback(() => {
-    animate(x, 0, { type: 'spring', stiffness: 460, damping: 30 });
-    animate(y, 0, { type: 'spring', stiffness: 460, damping: 30 });
-  }, [x, y]);
-
-  const commit = useCallback(
-    async (dir: 'left' | 'right' | 'up') => {
-      if (!card || busy || locked.current) return;
-      locked.current = true;
-      const tx = dir === 'right' ? 440 : dir === 'left' ? -440 : 0;
-      const ty = dir === 'up' ? -400 : 24;
-      await Promise.all([
-        animate(x, tx, { duration: 0.2, ease: EASE_OUT_EXPO }).finished,
-        animate(y, ty, { duration: 0.2, ease: EASE_OUT_EXPO }).finished,
-      ]);
-      try {
-        await onAction(card, dir === 'right' ? 'want' : dir === 'left' ? 'pass' : 'read');
-      } finally {
-        locked.current = false;
-        x.set(0);
-        y.set(0);
-      }
+  const handleSwipe = useCallback(
+    (committed: YomiItem, dir: SwipeDirection) => {
+      const action: YomiAction = dir === 'right' ? 'want' : dir === 'left' ? 'pass' : 'read';
+      void onAction(committed, action);
     },
-    [card, busy, onAction, x, y]
+    [onAction]
   );
 
-  const handleDragEnd = useCallback(
-    (_e: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-      if (busy || locked.current || !card) return;
-      const { offset, velocity } = info;
-      const absX = Math.abs(offset.x),
-        absY = Math.abs(offset.y);
-      if ((offset.x > 90 || velocity.x > 500) && absX > absY * 0.95) void commit('right');
-      else if ((offset.x < -90 || velocity.x < -500) && absX > absY * 0.95) void commit('left');
-      else if ((offset.y < -95 || velocity.y < -500) && absY > absX) void commit('up');
-      else snapBack();
-    },
-    [busy, card, commit, snapBack]
-  );
+  const swipe = useMusubiSwipe({
+    item: card,
+    itemKey: card?.id,
+    disabled: modalOpen,
+    onSwipe: handleSwipe,
+    onSwipeDown: onOpenDetail,
+  });
 
   const hideTitle = blindHook && !peekRevealed;
   const topReview = card?.reviews?.[0];
@@ -746,13 +649,11 @@ function YomiSwipeStage({
   if (!card) {
     return (
       <div className="yomi-empty-note" style={{ textAlign: 'center', padding: 36 }}>
-        <strong>Bạn đã duyệt hết deck YomiMatch hiện tại!</strong>
-        <p style={{ margin: '8px 0 14px' }}>
-          Chuyển sang tab <b>Catalog &amp; Knowledge Graph</b> hoặc bấm Undo để xem lại các tác phẩm trước đó.
-        </p>
+        <strong>Bạn đã duyệt hết deck YomiMatch hiện tại.</strong>
+        <p style={{ margin: '8px 0 16px' }}>Chuyển sang tab Catalog &amp; Knowledge Graph hoặc bấm Undo để xem lại.</p>
         {feedbackStats.total > 0 && (
           <button type="button" className="quiet" onClick={() => void onUndo()} disabled={busy}>
-            <RotateCcw size={14} /> Hoàn tác lượt vừa rồi
+            <RotateCcw size={13} strokeWidth={1.5} /> Hoàn tác lượt vừa rồi
           </button>
         )}
       </div>
@@ -765,165 +666,158 @@ function YomiSwipeStage({
         <div className="yomi-stage-bar">
           <button
             type="button"
-            className={'chip ' + (blindHook ? 'picked' : '')}
+            className={'chip mini ' + (blindHook ? 'picked' : '')}
             onClick={() => setBlindHook((v) => !v)}
-            title="Ẩn tên truyện để chọn thuần túy bằng Câu Hook & Review cộng đồng"
+            title="Ẩn tên truyện để chọn thuần túy bằng Câu Hook & Review"
           >
-            {blindHook ? <EyeOff size={13} /> : <Eye size={13} />} Blind Hook {blindHook ? 'ON' : 'OFF'}
+            {blindHook ? <EyeOff size={12} strokeWidth={1.5} /> : <Eye size={12} strokeWidth={1.5} />} Blind Hook {blindHook ? 'ON' : 'OFF'}
           </button>
-          <span className="muted" style={{ fontSize: 11 }}>
-            Còn {deck.length} thẻ · ♥ {feedbackStats.wants} · ✓ {feedbackStats.reads} · ✕ {feedbackStats.passes}
+          <span className="mono muted" style={{ fontSize: 10.5 }}>
+            {deck.length} THẺ · {feedbackStats.wants} WANT · {feedbackStats.reads} READ
           </span>
           <button
             type="button"
             className="quiet"
-            style={{ padding: '7px 11px' }}
+            style={{ padding: '6px 11px' }}
             disabled={busy || feedbackStats.total === 0}
             onClick={() => void onUndo()}
           >
-            <RotateCcw size={13} /> Undo
+            <RotateCcw size={13} strokeWidth={1.5} /> Undo
           </button>
         </div>
 
-        <div className="yomi-card-stage">
-          {card.imageUrl && (
-            <div
-              className="yomi-card-ambient"
-              style={{ backgroundImage: `url("${card.imageUrl.replaceAll('"', '%22')}")` }}
-              aria-hidden="true"
-            />
-          )}
-          <motion.div
-            key={card.id}
-            className="yomi-swipe-card"
-            drag={!busy}
-            dragElastic={0.82}
-            dragMomentum={false}
-            onDragEnd={handleDragEnd}
-            initial={{ scale: 0.96, opacity: 0.6, y: 10 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-            style={{ x, y, rotate, touchAction: 'none' }}
-          >
-            <div className="yomi-swipe-cover-band">
-              {card.imageUrl ? (
-                <img
-                  src={card.imageUrl}
-                  alt={hideTitle ? 'Bìa truyện ẩn tên' : card.title}
-                  draggable={false}
-                  className={hideTitle ? 'blind-blur' : ''}
-                />
+        <MusubiSwipeCardStack
+          cardKey={card.id}
+          className="yomi-swipe-card"
+          ariaLabel={`YomiMatch ${card.title}, kéo phải để Muốn đọc, trái để Skip, lên để Đã đọc, xuống để xem chi tiết`}
+          disabled={modalOpen}
+          swipe={swipe}
+          stamps={{ right: 'WANT', left: 'SKIP', up: 'READ', down: 'INFO' }}
+          backCard={
+            nextCard ? (
+              <div className="yomi-swipe-card musubi-back-preview">
+                <div className="yomi-swipe-cover-band">
+                  {nextCard.imageUrl ? (
+                    <img src={nextCard.imageUrl} alt="" draggable={false} />
+                  ) : (
+                    <div className="yomi-poster-fallback">
+                      <BookOpen size={36} strokeWidth={1.25} />
+                    </div>
+                  )}
+                  <div className="yomi-swipe-cover-scrim" />
+                </div>
+                <div className="yomi-swipe-body">
+                  <h3>{nextCard.title}</h3>
+                  <span className="yomi-meta">{nextCard.formatLabel} · {nextCard.matchScore}% CF</span>
+                </div>
+              </div>
+            ) : undefined
+          }
+        >
+          <div className="yomi-swipe-cover-band">
+            {card.imageUrl ? (
+              <img
+                src={card.imageUrl}
+                alt={hideTitle ? 'Bìa truyện ẩn tên' : card.title}
+                draggable={false}
+                className={hideTitle ? 'blind-blur' : ''}
+              />
+            ) : (
+              <div className="yomi-poster-fallback">
+                <BookOpen size={38} strokeWidth={1.25} />
+              </div>
+            )}
+            <div className="yomi-swipe-cover-scrim" />
+            <div className="yomi-top-badges">
+              <span className={'yomi-format ' + (card.format === 'NOVEL' ? 'novel' : 'manga')}>{card.formatLabel}</span>
+              <span className="yomi-match">
+                {card.matchScore}% CF{card.score !== null ? ` · ★ ${card.score.toFixed(1)}` : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="yomi-swipe-body">
+            <div>
+              {hideTitle ? (
+                <button type="button" className="blind-reveal-btn" onClick={() => setPeekRevealed(true)} {...stopSwipeDrag}>
+                  Tên đang ẩn (Blind Hook) — bấm để hiển thị
+                </button>
               ) : (
-                <div className="yomi-poster-fallback">
-                  <BookOpen size={44} />
-                </div>
+                <h3>{card.title}</h3>
               )}
-              <div className="yomi-swipe-cover-scrim" />
-              <div className="yomi-top-badges">
-                <span className={'yomi-format ' + (card.format === 'NOVEL' ? 'novel' : 'manga')}>
-                  {card.formatLabel}
-                </span>
-                <span className="yomi-match">{card.matchScore}% CF MATCH</span>
-              </div>
-              {card.score !== null && (
-                <span className="yomi-score">
-                  <Star size={10} fill="currentColor" /> {card.score.toFixed(2)}
-                </span>
-              )}
-              <motion.span className="gesture-stamp stamp-like" style={{ opacity: wantOpacity }}>
-                WANT ♥
-              </motion.span>
-              <motion.span className="gesture-stamp stamp-pass" style={{ opacity: passOpacity }}>
-                SKIP ✕
-              </motion.span>
-              <motion.span className="gesture-stamp stamp-watched" style={{ opacity: readOpacity }}>
-                READ ✓
-              </motion.span>
+              <span className="yomi-meta">
+                {card.year ?? '—'}
+                {card.volumes ? ` · ${card.volumes} tập` : ''}
+                {card.chapters ? ` · ${card.chapters} chương` : ''}
+                {card.status ? ` · ${card.status}` : ''}
+              </span>
             </div>
 
-            <div className="yomi-swipe-body">
-              <div className="yomi-swipe-title-row">
-                {hideTitle ? (
-                  <button type="button" className="blind-reveal-btn" onClick={() => setPeekRevealed(true)}>
-                    🙈 Tên đang ẩn (Blind Hook) — bấm để lộ tên truyện
-                  </button>
-                ) : (
-                  <h3>{card.title}</h3>
-                )}
-                <span className="yomi-meta">
-                  {card.year ?? '—'}
-                  {card.volumes ? ` · ${card.volumes} tập` : ''}
-                  {card.chapters ? ` · ${card.chapters} chương` : ''}
-                  {card.status ? ` · ${card.status}` : ''}
+            <blockquote className="editorial-quote">
+              <span className="editorial-quote-label">3-Second Hook</span>
+              <p>“{card.hook}”</p>
+            </blockquote>
+
+            {topReview && (
+              <div className="editorial-note">
+                <span className="editorial-quote-label">
+                  Top Reader Review · {topReview.score}/100 · {topReview.author}
                 </span>
+                <p>
+                  “{topReview.summary.slice(0, 175)}
+                  {topReview.summary.length > 175 ? '…' : ''}”
+                </p>
               </div>
+            )}
 
-              <div className="yomi-hook-box">
-                <span className="yomi-box-label">✦ 3-SECOND HOOK</span>
-                <p>“{card.hook}”</p>
-              </div>
-
-              {topReview && (
-                <div className="yomi-review-snippet">
-                  <span className="yomi-box-label">
-                    💬 TOP READER REVIEW · {topReview.score}/100 · {topReview.author}
-                  </span>
-                  <p>“{topReview.summary.slice(0, 175)}{topReview.summary.length > 175 ? '…' : ''}”</p>
-                </div>
-              )}
-
-              <div className="yomi-tags" style={{ marginTop: 8 }}>
-                {card.genres.slice(0, 3).map((g) => (
-                  <span key={g} className="tag">
-                    {g}
-                  </span>
-                ))}
-                {card.themes.slice(0, 2).map((t) => (
-                  <span key={t} className="tag tag-theme">
-                    {t}
-                  </span>
-                ))}
-              </div>
+            <div className="yomi-tags">
+              {card.genres.slice(0, 3).map((g) => (
+                <span key={g} className="tag">
+                  {g}
+                </span>
+              ))}
+              {card.themes.slice(0, 2).map((t) => (
+                <span key={t} className="tag tag-theme">
+                  {t}
+                </span>
+              ))}
             </div>
-          </motion.div>
-        </div>
+          </div>
+        </MusubiSwipeCardStack>
 
         <div className="swipe-dock yomi-dock" role="group" aria-label="Thao tác nhanh YomiMatch">
-          <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn pass" disabled={busy} onClick={() => void commit('left')}>
-            <X size={19} />
+          <button type="button" className="dock-btn pass" onClick={() => void swipe.commit('left')}>
+            <X size={17} strokeWidth={1.5} />
             <span>Skip</span>
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn watched" disabled={busy} onClick={() => void commit('up')}>
-            <Check size={18} />
+            <kbd>←</kbd>
+          </button>
+          <button type="button" className="dock-btn watched" onClick={() => void swipe.commit('up')}>
+            <Check size={17} strokeWidth={1.5} />
             <span>Đã đọc</span>
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn details" disabled={busy} onClick={() => onOpenDetail(card)}>
-            <MessageSquareQuote size={18} />
+            <kbd>↑</kbd>
+          </button>
+          <button type="button" className="dock-btn details" onClick={() => onOpenDetail(card)}>
+            <MessageSquareQuote size={16} strokeWidth={1.5} />
             <span>Reviews ({card.reviews.length})</span>
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn like" disabled={busy} onClick={() => void commit('right')}>
-            <Heart size={18} />
+            <kbd>↓</kbd>
+          </button>
+          <button type="button" className="dock-btn like" onClick={() => void swipe.commit('right')}>
+            <Heart size={16} strokeWidth={1.5} />
             <span>Muốn đọc</span>
-          </motion.button>
+            <kbd>→</kbd>
+          </button>
         </div>
       </div>
 
-      {/* Right column: 1) Yomi Vibe Radar (TOP) -> 2) Detailed CF Explanation -> 3) Community Consensus Reviews (BOTTOM) */}
+      {/* Preserved vertical order: 1) Yomi Radar -> 2) CF Explanation -> 3) Community Consensus */}
       <div className="yomi-swipe-right">
         <YomiVibeRadar radar={radar} feedbackStats={feedbackStats} />
-
         <CfBreakdownPanel cf={card.cf} />
-
         <section className="yomi-reviews-box">
           <div className="yomi-reviews-head">
-            <div>
-              <span className="musubi-eyebrow" style={{ margin: 0 }}>
-                COMMUNITY CONSENSUS
-              </span>
-              <h4>💬 Reader Reviews ({card.reviews.length})</h4>
-            </div>
-            <button type="button" className="quiet" style={{ padding: '7px 12px' }} onClick={() => onOpenDetail(card)}>
-              + Xem tất cả &amp; Viết review
+            <h4>Reader Reviews ({card.reviews.length})</h4>
+            <button type="button" className="quiet" style={{ padding: '6px 12px' }} onClick={() => onOpenDetail(card)}>
+              Xem tất cả &amp; Viết review
             </button>
           </div>
           <ReviewList reviews={card.reviews} limit={2} />
@@ -933,7 +827,7 @@ function YomiSwipeStage({
   );
 }
 
-/** Secret Musubi (結び) Cross-Domain Ecosystem Portal unlocked via 5 clicks on the A✦ logo. */
+/** Secret Musubi (結び) Cross-Domain Ecosystem Portal unlocked via 5 clicks on the A logo. */
 export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProps) {
   const [revealDone, setRevealDone] = useState(false);
   const [activeDomain, setActiveDomain] = useState<'yomi' | 'oto' | 'play' | 'tabi'>('yomi');
@@ -945,13 +839,33 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
   const [formatFilter, setFormatFilter] = useState<'all' | 'MANGA' | 'NOVEL'>('all');
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
 
+  const swipedYomiIdsRef = useRef<Set<number>>(new Set());
+  const yomiSyncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const yomiEpochRef = useRef(0);
+  const yomiPendingRef = useRef(0);
+
   const loadYomi = useCallback(
     async (silent = false, forceRefresh = false) => {
-      if (!silent) setLoading(true);
+      if (!silent) {
+        yomiEpochRef.current += 1;
+        swipedYomiIdsRef.current.clear();
+        setLoading(true);
+      }
       setError('');
       try {
         const res = await apiFetch<YomiBridgeResponse>(forceRefresh ? '/api/musubi/yomi?refresh=1' : '/api/musubi/yomi');
-        setData(res);
+        if (silent) {
+          setData((prev) => {
+            if (!prev) return res;
+            const currentTop = prev.deck[0] && !swipedYomiIdsRef.current.has(prev.deck[0].id) ? prev.deck[0] : null;
+            const freshDeck = res.deck.filter(
+              (item) => !swipedYomiIdsRef.current.has(item.id) && item.id !== currentTop?.id
+            );
+            return { ...res, deck: currentTop ? [currentTop, ...freshDeck] : freshDeck };
+          });
+        } else {
+          setData(res);
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -966,7 +880,7 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
   }, [loadYomi]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setRevealDone(true), 1750);
+    const timer = window.setTimeout(() => setRevealDone(true), 1600);
     return () => clearTimeout(timer);
   }, []);
 
@@ -977,52 +891,106 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !selectedItem) onExit();
+      if (e.key === 'Escape' && !e.defaultPrevented && !selectedItem && !document.querySelector('[role="dialog"]')) {
+        onExit();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onExit, selectedItem]);
 
+  /** 0ms Optimistic Yomi Swipe: pop card immediately, persist & soft-rerank in background. */
   const handleYomiAction = useCallback(
     async (item: YomiItem, action: YomiAction) => {
-      setBusy(true);
-      try {
-        await apiFetch('/api/musubi/yomi/feedback', {
-          method: 'POST',
-          body: JSON.stringify({
-            yomiId: item.id,
-            action,
-            format: item.format,
-            title: item.title,
-            genres: item.genres,
-            themes: item.themes,
-            imageUrl: item.imageUrl,
-          }),
+      const epoch = yomiEpochRef.current;
+      swipedYomiIdsRef.current.add(item.id);
+      if (action === 'want') toast.success(`Đã lưu "${item.title}" vào Reading List`);
+      else if (action === 'read') toast.info(`Đã đánh dấu đã đọc "${item.title}"`);
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextSaved =
+          action === 'want' || action === 'read'
+            ? [
+                {
+                  yomiId: item.id,
+                  action,
+                  format: item.format,
+                  title: item.title,
+                  genres: item.genres,
+                  themes: item.themes,
+                  imageUrl: item.imageUrl,
+                },
+                ...prev.saved.filter((s) => s.yomiId !== item.id),
+              ]
+            : prev.saved;
+        const delta = action === 'want' ? 1.25 : action === 'read' ? 0.65 : -0.85;
+        return {
+          ...prev,
+          deck: prev.deck.filter((d) => d.id !== item.id),
+          saved: nextSaved,
+          yomiRadar: {
+            genres: applyOptimisticRadarAxes(prev.yomiRadar.genres, item.genres, delta, 8),
+            themes: applyOptimisticRadarAxes(prev.yomiRadar.themes, item.themes, delta * 0.85, 8),
+            formats: applyOptimisticRadarAxes(prev.yomiRadar.formats, [item.formatLabel], delta * 0.8, 5),
+          },
+          feedbackStats: {
+            wants: prev.feedbackStats.wants + (action === 'want' ? 1 : 0),
+            reads: prev.feedbackStats.reads + (action === 'read' ? 1 : 0),
+            passes: prev.feedbackStats.passes + (action === 'pass' ? 1 : 0),
+            total: prev.feedbackStats.total + 1,
+          },
+        };
+      });
+
+      yomiPendingRef.current += 1;
+      yomiSyncChainRef.current = yomiSyncChainRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            await apiFetch('/api/musubi/yomi/feedback', {
+              method: 'POST',
+              body: JSON.stringify({
+                yomiId: item.id,
+                action,
+                format: item.format,
+                title: item.title,
+                genres: item.genres,
+                themes: item.themes,
+                imageUrl: item.imageUrl,
+              }),
+            });
+          } catch (e) {
+            swipedYomiIdsRef.current.delete(item.id);
+            toast.error(String(e));
+            void loadYomi(false);
+            return;
+          } finally {
+            yomiPendingRef.current = Math.max(0, yomiPendingRef.current - 1);
+          }
+          if (epoch !== yomiEpochRef.current || yomiPendingRef.current > 0) return;
+          await loadYomi(true);
         });
-        await loadYomi(true);
-        if (action === 'want') toast.success(`Đã lưu "${item.title}" vào Reading List`);
-        else if (action === 'read') toast.info(`Đã đánh dấu đã đọc "${item.title}"`);
-      } catch (e) {
-        toast.error(String(e));
-      } finally {
-        setBusy(false);
-      }
     },
     [apiFetch, loadYomi]
   );
 
   const handleYomiUndo = useCallback(async () => {
+    yomiEpochRef.current += 1;
     setBusy(true);
     try {
+      await yomiSyncChainRef.current.catch(() => {});
+      swipedYomiIdsRef.current.clear();
       await apiFetch('/api/musubi/yomi/undo', { method: 'POST', body: '{}' });
-      await loadYomi(true);
+      const res = await apiFetch<YomiBridgeResponse>('/api/musubi/yomi');
+      setData(res);
       toast.info('Đã hoàn tác lượt YomiMatch gần nhất');
     } catch (e) {
       toast.error(String(e));
     } finally {
       setBusy(false);
     }
-  }, [apiFetch, loadYomi]);
+  }, [apiFetch]);
 
   const handleSubmitReview = useCallback(
     async (yomiId: number, score: number, summary: string) => {
@@ -1032,7 +1000,7 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
           body: JSON.stringify({ yomiId, score, summary }),
         });
         await loadYomi(true);
-        toast.success('Đã đăng bài review của bạn lên YomiMatch!');
+        toast.success('Đã đăng bài review của bạn lên YomiMatch.');
       } catch (e) {
         toast.error(String(e));
         throw e;
@@ -1054,25 +1022,19 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
   const coldStart = useMemo(() => filterList(data?.coldStart ?? []), [data?.coldStart, filterList]);
 
   const domainCards = [
-    {
-      id: 'oto' as const,
-      name: 'OtoMatch',
-      sub: 'Japanese Music · Vibe Bridge',
-      icon: <Music size={18} />,
-    },
-    {
-      id: 'play' as const,
-      name: 'PlayMatch',
-      sub: 'Visual Novels · VNDB',
-      icon: <Gamepad2 size={18} />,
-    },
-    {
-      id: 'tabi' as const,
-      name: 'TabiMatch',
-      sub: 'Seichi Junrei · Japan',
-      icon: <MapPin size={18} />,
-    },
+    { id: 'oto' as const, name: 'OtoMatch', sub: 'Japanese Music', icon: <Music size={15} strokeWidth={1.5} /> },
+    { id: 'play' as const, name: 'PlayMatch', sub: 'Visual Novels', icon: <Gamepad2 size={15} strokeWidth={1.5} /> },
+    { id: 'tabi' as const, name: 'TabiMatch', sub: 'Seichi Junrei', icon: <MapPin size={15} strokeWidth={1.5} /> },
   ];
+
+  const dnaSummary = useMemo(() => {
+    const parts = [
+      ...(data?.dna.topGenres ?? []).slice(0, 3),
+      ...(data?.dna.topThemes ?? []).slice(0, 2),
+      ...(data?.dna.topVisual ?? []).slice(0, 2).map((v) => formatVisualStyleTag(v)),
+    ];
+    return parts.join(' · ');
+  }, [data?.dna]);
 
   return (
     <motion.div
@@ -1082,7 +1044,7 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.25 }}
+      transition={{ duration: 0.2 }}
     >
       <AnimatePresence mode="wait">
         {!revealDone ? (
@@ -1092,39 +1054,36 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
             onClick={() => setRevealDone(true)}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0, scale: 1.03 }}
-            transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
           >
-            <div className="musubi-reveal-glow" />
             <motion.div
-              className="musubi-knot-emblem"
-              initial={{ scale: 0.6, opacity: 0, rotate: -18 }}
-              animate={{ scale: 1, opacity: 1, rotate: 0 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+              className="musubi-kanji"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4, ease: EASE_OUT_EXPO }}
             >
               結び
             </motion.div>
-            <motion.span
-              className="musubi-reveal-eyebrow"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.22, duration: 0.35 }}
-            >
-              EASTER EGG UNLOCKED · CROSS-DOMAIN RESEARCH VISION
-            </motion.span>
+            <motion.div
+              className="musubi-thread"
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
+              transition={{ delay: 0.16, duration: 0.5, ease: EASE_OUT_EXPO }}
+            />
             <motion.h1
               className="musubi-reveal-title"
-              initial={{ opacity: 0, y: 14 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.32, duration: 0.4, ease: EASE_OUT_EXPO }}
+              transition={{ delay: 0.26, duration: 0.36, ease: EASE_OUT_EXPO }}
             >
-              Project <em>Musubi.</em>
+              Project Musubi
             </motion.h1>
             <motion.p
               className="musubi-reveal-quote"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.48, duration: 0.4 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.38, duration: 0.36 }}
             >
               “One taste. Every medium. Connected by culture.”
             </motion.p>
@@ -1132,148 +1091,115 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
               className="musubi-reveal-nodes"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ delay: 0.65, duration: 0.4 }}
+              transition={{ delay: 0.48, duration: 0.36 }}
             >
-              <span className="rn-active">AniMatch</span>
-              <span className="rn-thread" />
-              <span className="rn-live">YomiMatch</span>
-              <span className="rn-thread" />
-              <span className="rn-live">OtoMatch</span>
-              <span className="rn-live">PlayMatch</span>
-              <span className="rn-live">TabiMatch</span>
+              <span>AniMatch</span>
+              <span className="musubi-reveal-sep" />
+              <span className="current">YomiMatch</span>
+              <span className="musubi-reveal-sep" />
+              <span className="current">OtoMatch</span>
+              <span className="musubi-reveal-sep" />
+              <span className="current">PlayMatch</span>
+              <span className="musubi-reveal-sep" />
+              <span className="current">TabiMatch</span>
             </motion.div>
           </motion.div>
         ) : (
           <motion.div
             key="hub"
             className="musubi-hub"
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.32, ease: EASE_OUT_EXPO }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
           >
             <header className="musubi-topbar">
               <div className="musubi-brand">
                 <div className="musubi-mark">結び</div>
-                <div>
-                  <strong>
-                    MUSU<span>BI</span>
-                  </strong>
-                  <small>ONE TASTE · EVERY MEDIUM · CONNECTED BY CULTURE</small>
-                </div>
+                <strong>
+                  MUSU<span>BI</span>
+                </strong>
               </div>
               <div className="musubi-topbar-actions">
-                <span className="musubi-user-pill">
-                  <Sparkles size={13} /> DNA của {displayName}
-                </span>
+                <span className="musubi-user-tag">{displayName}</span>
                 <button type="button" className="quiet" onClick={() => void loadYomi(false, true)} disabled={loading}>
-                  <RefreshCw size={15} /> Làm mới CF
+                  <RefreshCw size={13} strokeWidth={1.5} /> Làm mới CF
                 </button>
                 <button type="button" className="musubi-exit-btn" onClick={onExit}>
-                  <ArrowLeft size={15} /> Quay lại AniMatch &amp; Khóa lại
+                  <ArrowLeft size={14} strokeWidth={1.5} /> Quay lại AniMatch
                 </button>
               </div>
             </header>
 
-            <div className="musubi-content">
-              {/* 5-Domain Ecosystem Strip — All 5 Domains Live */}
-              <section className="musubi-domains" aria-label="Hệ sinh thái 5 miền Musubi">
-                <button
-                  type="button"
-                  className="domain-tile foundation"
-                  onClick={onExit}
-                  title="Quay lại AniMatch (Anime)"
-                >
-                  <div className="domain-tile-top">
-                    <span className="domain-icon">
-                      <Tv size={18} />
-                    </span>
-                    <span className="domain-status done">FOUNDATION</span>
-                  </div>
-                  <strong>AniMatch</strong>
-                  <small>Anime · Source Taste DNA</small>
+            <nav className="musubi-domain-bar" aria-label="Hệ sinh thái 5 miền Musubi">
+              <div className="musubi-domains">
+                <button type="button" className="domain-tile" onClick={onExit} title="Quay lại AniMatch (Anime)">
+                  <span className="domain-icon">
+                    <Tv size={15} strokeWidth={1.5} />
+                  </span>
+                  <span className="domain-copy">
+                    <strong>AniMatch</strong>
+                    <small>Source DNA</small>
+                  </span>
                 </button>
 
                 <button
                   type="button"
-                  className={'domain-tile live ' + (activeDomain === 'yomi' ? 'active' : '')}
+                  className={'domain-tile ' + (activeDomain === 'yomi' ? 'active' : '')}
                   aria-current={activeDomain === 'yomi' ? 'page' : undefined}
                   onClick={() => setActiveDomain('yomi')}
                 >
-                  <div className="domain-tile-top">
-                    <span className="domain-icon">
-                      <BookOpen size={18} />
-                    </span>
-                    <span className="domain-status live">● LIVE CF</span>
-                  </div>
-                  <strong>YomiMatch</strong>
-                  <small>Manga &amp; Light Novel</small>
+                  <span className="domain-icon">
+                    <BookOpen size={15} strokeWidth={1.5} />
+                  </span>
+                  <span className="domain-copy">
+                    <strong>YomiMatch</strong>
+                    <small>Manga &amp; Light Novel</small>
+                  </span>
                 </button>
 
                 {domainCards.map((d) => (
                   <button
                     key={d.id}
                     type="button"
-                    className={'domain-tile live ' + (activeDomain === d.id ? 'active' : '')}
+                    className={'domain-tile ' + (activeDomain === d.id ? 'active' : '')}
                     aria-current={activeDomain === d.id ? 'page' : undefined}
                     onClick={() => setActiveDomain(d.id)}
                   >
-                    <div className="domain-tile-top">
-                      <span className="domain-icon">{d.icon}</span>
-                      <span className="domain-status live">● LIVE</span>
-                    </div>
-                    <strong>{d.name}</strong>
-                    <small>{d.sub}</small>
+                    <span className="domain-icon">{d.icon}</span>
+                    <span className="domain-copy">
+                      <strong>{d.name}</strong>
+                      <small>{d.sub}</small>
+                    </span>
                   </button>
                 ))}
-              </section>
+              </div>
+            </nav>
 
-              {/* Cross-Domain Taste DNA Bridge Banner */}
-              <section className="musubi-bridge-card">
-                <div className="bridge-side">
-                  <span className="musubi-eyebrow">SOURCE DOMAIN · ANIMATCH</span>
-                  <h3>Anime Taste DNA đang chuyển giao</h3>
-                  <div className="bridge-tags">
-                    {(data?.dna.topGenres ?? []).map((g) => (
-                      <span key={'g:' + g} className="tag">
-                        {g}
-                      </span>
-                    ))}
-                    {(data?.dna.topThemes ?? []).slice(0, 4).map((t) => (
-                      <span key={'t:' + t} className="tag tag-theme">
-                        {t}
-                      </span>
-                    ))}
-                    {(data?.dna.topVisual ?? []).slice(0, 3).map((v) => (
-                      <span key={'v:' + v} className="tag tag-visual">
-                        {formatVisualStyleTag(v)}
-                      </span>
-                    ))}
-                  </div>
+            <div className="musubi-content">
+              {/* Single-Line Context Bar: Keeps primary media above the fold */}
+              <div className="musubi-context-bar">
+                <div className="musubi-context-left">
+                  <span className="musubi-context-label">Anime DNA →</span>
+                  <span className="musubi-context-tags">{dnaSummary || 'Đang đồng bộ hồ sơ gu…'}</span>
                 </div>
-                <div className="bridge-knot-connector" aria-hidden="true">
-                  <span className="bridge-line" />
-                  <span className="bridge-node">結び</span>
-                  <span className="bridge-line" />
+                <div className="musubi-context-right">
+                  <span>
+                    <strong>{data?.adaptations.length ?? 0}</strong> bản gốc
+                  </span>
+                  <span>
+                    <strong>{data?.coldStart.length ?? 0}</strong> CF
+                  </span>
+                  <span>
+                    {data?.source === 'anilist'
+                      ? 'AniList Live'
+                      : data?.source === 'cache'
+                      ? 'Cached'
+                      : data?.source === 'offline-fallback'
+                      ? 'Offline'
+                      : 'Loading'}
+                  </span>
                 </div>
-                <div className="bridge-side right">
-                  <span className="musubi-eyebrow">TARGET DOMAIN · CROSS-DOMAIN CF</span>
-                  <h3>Community CF + Reader Reviews</h3>
-                  <p className="bridge-stats">
-                    <strong>{data?.adaptations.length ?? 0}</strong> bản gốc ·{' '}
-                    <strong>{data?.coldStart.length ?? 0}</strong> ứng viên CF ·{' '}
-                    <strong>{data?.localNeighborsCount ?? 0}</strong> user cùng gu local · Nguồn:{' '}
-                    <b>
-                      {data?.source === 'anilist'
-                        ? 'AniList CF + Reviews (Live)'
-                        : data?.source === 'cache'
-                        ? 'AniList CF (Cached)'
-                        : data?.source === 'offline-fallback'
-                        ? 'Offline Snapshot'
-                        : 'Đang tải…'}
-                    </b>
-                  </p>
-                </div>
-              </section>
+              </div>
 
               {data?.warning && <div className="musubi-warning">{data.warning}</div>}
               {error && <div className="musubi-warning">{error}</div>}
@@ -1286,148 +1212,140 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
                 <TabiMatchView apiFetch={apiFetch} />
               ) : (
                 <>
-              {/* YomiMatch View Tabs + Format Filter */}
-              <div className="yomi-controls">
-                <div className="yomi-view-tabs" role="tablist" aria-label="Chế độ YomiMatch">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'swipe'}
-                    className={'yomi-vtab ' + (viewMode === 'swipe' ? 'active' : '')}
-                    onClick={() => setViewMode('swipe')}
-                  >
-                    <Flame size={15} /> Swipe &amp; CF Stage ({deck.length})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'catalog'}
-                    className={'yomi-vtab ' + (viewMode === 'catalog' ? 'active' : '')}
-                    onClick={() => setViewMode('catalog')}
-                  >
-                    <LayoutGrid size={15} /> Catalog &amp; Knowledge Graph
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'saved'}
-                    className={'yomi-vtab ' + (viewMode === 'saved' ? 'active' : '')}
-                    onClick={() => setViewMode('saved')}
-                  >
-                    <BookmarkCheck size={15} /> Reading List ({data?.saved.length ?? 0})
-                  </button>
-                </div>
-                <div className="yomi-filter-pills" role="group" aria-label="Lọc định dạng YomiMatch">
-                  {(['all', 'MANGA', 'NOVEL'] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      className={'chip ' + (formatFilter === f ? 'picked' : '')}
-                      onClick={() => setFormatFilter(f)}
-                    >
-                      {f === 'all' ? 'Tất cả' : f === 'MANGA' ? 'Manga' : 'Light Novel'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {loading ? (
-                <div className="musubi-loading">
-                  <Compass size={26} className="spin-slow" />
-                  <p>Đang chạy Cross-Domain Collaborative Filtering &amp; tải Reader Reviews từ AniList…</p>
-                </div>
-              ) : viewMode === 'swipe' ? (
-                <YomiSwipeStage
-                  deck={deck}
-                  radar={data?.yomiRadar ?? { genres: [], themes: [], formats: [] }}
-                  feedbackStats={data?.feedbackStats ?? { wants: 0, passes: 0, reads: 0, total: 0 }}
-                  busy={busy}
-                  onAction={handleYomiAction}
-                  onUndo={handleYomiUndo}
-                  onOpenDetail={(item) => setSelectedItemId(item.id)}
-                />
-              ) : viewMode === 'saved' ? (
-                <section className="yomi-section">
-                  <div className="yomi-section-head">
-                    <div>
-                      <h3>
-                        <BookmarkCheck size={17} /> Danh sách đọc YomiMatch ({data?.saved.length ?? 0})
-                      </h3>
-                      <p>Các bộ Manga &amp; Light Novel bạn đã chọn Muốn đọc hoặc Đã đọc (đồng thời làm tín hiệu User-KNN).</p>
+                  <div className="yomi-controls">
+                    <div className="yomi-view-tabs" role="tablist" aria-label="Chế độ YomiMatch">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={viewMode === 'swipe'}
+                        className={'yomi-vtab ' + (viewMode === 'swipe' ? 'active' : '')}
+                        onClick={() => setViewMode('swipe')}
+                      >
+                        <Flame size={14} strokeWidth={1.5} /> Swipe &amp; CF Stage ({deck.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={viewMode === 'catalog'}
+                        className={'yomi-vtab ' + (viewMode === 'catalog' ? 'active' : '')}
+                        onClick={() => setViewMode('catalog')}
+                      >
+                        <LayoutGrid size={14} strokeWidth={1.5} /> Catalog &amp; Knowledge Graph
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={viewMode === 'saved'}
+                        className={'yomi-vtab ' + (viewMode === 'saved' ? 'active' : '')}
+                        onClick={() => setViewMode('saved')}
+                      >
+                        <BookmarkCheck size={14} strokeWidth={1.5} /> Reading List ({data?.saved.length ?? 0})
+                      </button>
                     </div>
-                  </div>
-                  {(data?.saved ?? []).length > 0 ? (
-                    <div className="saved-yomi-list">
-                      {(data?.saved ?? []).map((s) => (
-                        <div key={`${s.action}-${s.yomiId}`} className="saved-yomi-row">
-                          <span className={'yomi-format ' + (s.format === 'NOVEL' ? 'novel' : 'manga')}>
-                            {s.format === 'NOVEL' ? 'Light Novel' : 'Manga'}
-                          </span>
-                          <strong>{s.title}</strong>
-                          <span className="muted">{s.genres.slice(0, 3).join(' · ')}</span>
-                          <span className={'saved-status ' + s.action}>
-                            {s.action === 'want' ? '♥ Muốn đọc' : '✓ Đã đọc'}
-                          </span>
-                        </div>
+                    <div className="yomi-filter-pills" role="group" aria-label="Lọc định dạng YomiMatch">
+                      {(['all', 'MANGA', 'NOVEL'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          className={'chip mini ' + (formatFilter === f ? 'picked' : '')}
+                          onClick={() => setFormatFilter(f)}
+                        >
+                          {f === 'all' ? 'Tất cả' : f === 'MANGA' ? 'Manga' : 'Light Novel'}
+                        </button>
                       ))}
                     </div>
-                  ) : (
-                    <div className="yomi-empty-note">
-                      Chưa có bộ nào trong Reading List. Hãy chuyển sang <b>Swipe &amp; CF Stage</b> và quẹt phải những cuốn bạn thích!
-                    </div>
-                  )}
-                </section>
-              ) : (
-                <>
-                  <section className="yomi-section">
-                    <div className="yomi-section-head">
-                      <div>
-                        <h3>
-                          <GitBranch size={17} /> Đọc tiếp từ Anime bạn đã thích (Knowledge Graph)
-                        </h3>
-                        <p>
-                          Truy vết trực tiếp cạnh <code>SOURCE / ADAPTATION</code> kèm Reader Reviews từ AniList.
-                        </p>
-                      </div>
-                      <span className="muted">{adaptations.length} TÁC PHẨM</span>
-                    </div>
-                    {adaptations.length > 0 ? (
-                      <div className="yomi-grid">
-                        {adaptations.map((item) => (
-                          <YomiCard key={`src-${item.id}`} item={item} onSelect={(x) => setSelectedItemId(x.id)} />
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="yomi-empty-note">
-                        Không có bản Manga/Light Novel khớp bộ lọc hiện tại cho các Anime hạt giống.
-                      </div>
-                    )}
-                  </section>
+                  </div>
 
-                  <section className="yomi-section">
-                    <div className="yomi-section-head">
-                      <div>
-                        <h3>
-                          <Users size={17} /> Collaborative Filtering &amp; Đề xuất cộng đồng
-                        </h3>
-                        <p>
-                          Kết hợp số lượt bình chọn <code>recommendations</code> của cộng đồng AniList, Local User-KNN và Anime Taste DNA.
-                        </p>
-                      </div>
-                      <span className="muted">{coldStart.length} GỢI Ý</span>
+                  {loading ? (
+                    <div className="musubi-loading">
+                      <Compass size={22} strokeWidth={1.5} className="spin-slow" />
+                      <p>Đang chạy Cross-Domain Collaborative Filtering &amp; tải Reader Reviews từ AniList…</p>
                     </div>
-                    {coldStart.length > 0 ? (
-                      <div className="yomi-grid">
-                        {coldStart.map((item) => (
-                          <YomiCard key={`cold-${item.id}`} item={item} onSelect={(x) => setSelectedItemId(x.id)} />
-                        ))}
+                  ) : viewMode === 'swipe' ? (
+                    <YomiSwipeStage
+                      deck={deck}
+                      radar={data?.yomiRadar ?? { genres: [], themes: [], formats: [] }}
+                      feedbackStats={data?.feedbackStats ?? { wants: 0, passes: 0, reads: 0, total: 0 }}
+                      busy={busy}
+                      modalOpen={selectedItem !== null}
+                      onAction={handleYomiAction}
+                      onUndo={handleYomiUndo}
+                      onOpenDetail={(item) => setSelectedItemId(item.id)}
+                    />
+                  ) : viewMode === 'saved' ? (
+                    <section className="yomi-section">
+                      <div className="yomi-section-head">
+                        <div>
+                          <h3>Danh sách đọc ({data?.saved.length ?? 0})</h3>
+                          <p>Các bộ Manga &amp; Light Novel bạn đã chọn Muốn đọc hoặc Đã đọc (làm tín hiệu User-KNN).</p>
+                        </div>
                       </div>
-                    ) : (
-                      <div className="yomi-empty-note">Không có gợi ý khớp bộ lọc hiện tại.</div>
-                    )}
-                  </section>
-                </>
-              )}
+                      {(data?.saved ?? []).length > 0 ? (
+                        <div className="saved-yomi-list">
+                          {(data?.saved ?? []).map((s) => (
+                            <div key={`${s.action}-${s.yomiId}`} className="saved-yomi-row">
+                              <span className={'yomi-format ' + (s.format === 'NOVEL' ? 'novel' : 'manga')}>
+                                {s.format === 'NOVEL' ? 'Light Novel' : 'Manga'}
+                              </span>
+                              <strong>{s.title}</strong>
+                              <span className="muted">{s.genres.slice(0, 3).join(' · ')}</span>
+                              <span className={'saved-status ' + s.action}>{s.action === 'want' ? 'Muốn đọc' : 'Đã đọc'}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="yomi-empty-note">Chưa có bộ nào trong Reading List. Hãy quẹt phải ở mục Swipe để lưu.</div>
+                      )}
+                    </section>
+                  ) : (
+                    <>
+                      <section className="yomi-section">
+                        <div className="yomi-section-head">
+                          <div>
+                            <h3>Đọc tiếp từ Anime đã thích (Knowledge Graph)</h3>
+                            <p>
+                              Truy vết trực tiếp cạnh <code>SOURCE / ADAPTATION</code> kèm Reader Reviews từ AniList.
+                            </p>
+                          </div>
+                          <span className="mono muted" style={{ fontSize: 11 }}>
+                            {adaptations.length} TÁC PHẨM
+                          </span>
+                        </div>
+                        {adaptations.length > 0 ? (
+                          <div className="yomi-grid">
+                            {adaptations.map((item) => (
+                              <YomiCard key={`src-${item.id}`} item={item} onSelect={(x) => setSelectedItemId(x.id)} />
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="yomi-empty-note">Không có bản Manga/Light Novel khớp bộ lọc hiện tại.</div>
+                        )}
+                      </section>
+
+                      <section className="yomi-section">
+                        <div className="yomi-section-head">
+                          <div>
+                            <h3>Collaborative Filtering &amp; Đề xuất cộng đồng</h3>
+                            <p>
+                              Kết hợp bình chọn <code>recommendations</code> của cộng đồng AniList, Local User-KNN và Anime Taste DNA.
+                            </p>
+                          </div>
+                          <span className="mono muted" style={{ fontSize: 11 }}>
+                            {coldStart.length} GỢI Ý
+                          </span>
+                        </div>
+                        {coldStart.length > 0 ? (
+                          <div className="yomi-grid">
+                            {coldStart.map((item) => (
+                              <YomiCard key={`cold-${item.id}`} item={item} onSelect={(x) => setSelectedItemId(x.id)} />
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="yomi-empty-note">Không có gợi ý khớp bộ lọc hiện tại.</div>
+                        )}
+                      </section>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1437,11 +1355,7 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
 
       <AnimatePresence>
         {selectedItem && (
-          <YomiDetailModal
-            item={selectedItem}
-            onClose={() => setSelectedItemId(null)}
-            onSubmitReview={handleSubmitReview}
-          />
+          <YomiDetailModal item={selectedItem} onClose={() => setSelectedItemId(null)} onSubmitReview={handleSubmitReview} />
         )}
       </AnimatePresence>
     </motion.div>

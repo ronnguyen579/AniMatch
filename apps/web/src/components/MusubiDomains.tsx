@@ -1,20 +1,25 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
 import {
+  BookText,
   Check,
   Compass,
   Disc3,
   ExternalLink,
+  Film,
   Gamepad2,
+  Headphones,
   Heart,
+  Info,
+  Map as MapIcon,
   MapPin,
   Music,
+  Navigation,
   Pause,
   Play,
   RotateCcw,
   Sparkles,
-  Star,
   Volume2,
   X,
 } from 'lucide-react';
@@ -23,28 +28,31 @@ import type {
   OtoBridgeResponse,
   PlayAction,
   PlayBridgeResponse,
+  PlayVnItem,
   TabiAction,
   TabiBridgeResponse,
   YomiRadarAxis,
 } from '@animatch/shared';
+import {
+  MUSUBI_EASE_OUT_EXPO,
+  MusubiSwipeCardStack,
+  applyOptimisticRadarAxes,
+  stopSwipeDrag,
+  useMusubiSwipe,
+  type SwipeDirection,
+} from './MusubiSwipeDeck';
 
-const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
-
-/** Reusable SVG Radar chart for OtoMatch, PlayMatch, and TabiMatch. */
+/** Unified minimalist SVG Radar chart for OtoMatch, PlayMatch, and TabiMatch (Sumi & Shu-iro). */
 export function DomainSvgRadar({
-  eyebrow,
   title,
   tabs,
   dataByTab,
-  accentHex,
   emptyHint,
   footSummary,
 }: {
-  eyebrow: string;
   title: string;
   tabs: Array<{ key: string; label: string; unit: string }>;
   dataByTab: Record<string, YomiRadarAxis[]>;
-  accentHex: string;
   emptyHint: string;
   footSummary: string;
 }) {
@@ -68,14 +76,7 @@ export function DomainSvgRadar({
   return (
     <section className="vibe-card yomi-vibe-radar">
       <div className="vibe-header">
-        <div>
-          <span className="musubi-eyebrow" style={{ marginBottom: 4, color: accentHex }}>
-            {eyebrow}
-          </span>
-          <h3>
-            {title} <span className="vibe-live">● LIVE</span>
-          </h3>
-        </div>
+        <h3>{title}</h3>
         <span className="vibe-count">
           {n} {activeTabMeta.unit}
         </span>
@@ -94,7 +95,7 @@ export function DomainSvgRadar({
               <motion.span
                 layoutId={`radar-pill-${title}`}
                 className="radar-tab-pill yomi-pill"
-                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 36 }}
               />
             )}
             <span className="radar-tab-label">{t.label}</span>
@@ -106,70 +107,40 @@ export function DomainSvgRadar({
           <motion.div
             key={`empty-${tab}`}
             className="vibe-empty"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
           >
-            <div className="vibe-ghost" style={{ color: accentHex }}>
+            <div className="vibe-ghost" style={{ fontFamily: 'var(--font-jp)' }}>
               結び
             </div>
             <p>{emptyHint}</p>
           </motion.div>
         ) : (
-          <motion.div
-            key={`chart-${tab}`}
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-          >
+          <motion.div key={`chart-${tab}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
             <svg viewBox="0 0 360 336" className="vibe-svg" role="img" aria-label={`${title} ${tab} radar`}>
               {[0.25, 0.5, 0.75, 1].map((t) => (
-                <polygon
-                  key={t}
-                  points={ring(t)}
-                  fill="none"
-                  stroke="#4e3d52"
-                  strokeWidth="1"
-                  opacity={t === 1 ? 0.85 : 0.45}
-                />
+                <polygon key={t} points={ring(t)} fill="none" stroke="rgba(244,242,236,0.12)" strokeWidth="0.75" />
               ))}
               {axes.map((a, i) => {
                 const [x, y] = xy(i, r);
-                return (
-                  <line
-                    key={a.name}
-                    x1={cx}
-                    y1={cy}
-                    x2={x}
-                    y2={y}
-                    stroke="#5a455d"
-                    strokeDasharray={i % 2 === 0 ? undefined : '2 2'}
-                  />
-                );
+                return <line key={a.name} x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(244,242,236,0.09)" strokeWidth="0.75" />;
               })}
               {n >= 3 ? (
                 <motion.polygon
                   key={axes.map((a) => `${a.name}:${a.score}`).join('|')}
-                  initial={{ opacity: 0.4, scale: 0.86 }}
+                  initial={{ opacity: 0.4, scale: 0.88 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+                  transition={{ type: 'spring', stiffness: 280, damping: 26 }}
                   style={{ transformOrigin: `${cx}px ${cy}px` }}
                   points={points.map((x) => x.join(',')).join(' ')}
-                  stroke={accentHex}
-                  strokeWidth="2.2"
-                  fill={`${accentHex}38`}
+                  stroke="#c83e37"
+                  strokeWidth="1.5"
+                  fill="rgba(200,62,55,0.16)"
                 />
               ) : n === 2 ? (
-                <line
-                  stroke={accentHex}
-                  strokeWidth="3"
-                  x1={points[0][0]}
-                  y1={points[0][1]}
-                  x2={points[1][0]}
-                  y2={points[1][1]}
-                />
+                <line stroke="#c83e37" strokeWidth="2" x1={points[0][0]} y1={points[0][1]} x2={points[1][0]} y2={points[1][1]} />
               ) : null}
               {axes.map((a, i) => {
                 const [x, y] = points[i];
@@ -178,15 +149,15 @@ export function DomainSvgRadar({
                 const anchor = cos > 0.25 ? 'start' : cos < -0.25 ? 'end' : 'middle';
                 return (
                   <g key={a.name}>
-                    <circle cx={x} cy={y} r="4.8" fill="#8ff5c6" stroke="#13121f" strokeWidth="1.5" />
+                    <rect x={x - 2.5} y={y - 2.5} width="5" height="5" fill="#f4f2ec" />
                     <text
                       x={lx}
                       y={ly}
-                      fill="#f5e6ef"
+                      fill="#9c9992"
                       textAnchor={anchor}
                       dominantBaseline="middle"
                       fontSize="9.5"
-                      fontWeight="600"
+                      fontFamily="JetBrains Mono, monospace"
                     >
                       {a.name.slice(0, 18)}
                     </text>
@@ -201,7 +172,7 @@ export function DomainSvgRadar({
                   <div className="radar-bar-row" key={a.name}>
                     <span className="radar-bar-name">{a.name}</span>
                     <div className="radar-bar-track">
-                      <div className="radar-bar-fill" style={{ width: `${pct}%`, background: accentHex }} />
+                      <div className="radar-bar-fill" style={{ width: `${pct}%` }} />
                     </div>
                     <span className="radar-bar-val">+{a.score.toFixed(1)}</span>
                   </div>
@@ -219,24 +190,51 @@ export function DomainSvgRadar({
   );
 }
 
-/** OtoMatch: Vibe-to-Sound Japanese Music Bridge with 30s iTunes JP audio preview player. */
-export function OtoMatchView({
-  apiFetch,
-}: {
-  apiFetch: <T>(path: string, opt?: RequestInit) => Promise<T>;
-}) {
+interface OtoLyricsPayload {
+  id: string;
+  isInstrumental: boolean;
+  lyrics: string | null;
+  lyricsSource: string | null;
+  songMeaning: string | null;
+}
+
+/** OtoMatch: Minimalist Listening Room with AniMatch-grade swipe gestures + Lyrics & Song Meaning. */
+export function OtoMatchView({ apiFetch }: { apiFetch: <T>(path: string, opt?: RequestInit) => Promise<T> }) {
   const [data, setData] = useState<OtoBridgeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [playerMode, setPlayerMode] = useState<'preview' | 'youtube'>('preview');
+  const [lyricsTab, setLyricsTab] = useState<'meaning' | 'lyrics'>('meaning');
+  const [lyricsCache, setLyricsCache] = useState<Record<string, OtoLyricsPayload>>({});
+  const [lyricsLoading, setLyricsLoading] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const swipedRef = useRef<Set<string>>(new Set());
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const epochRef = useRef(0);
+  const pendingRef = useRef(0);
+  const requestedLyricsRef = useRef<Set<string>>(new Set());
 
   const load = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
+      if (!silent) {
+        epochRef.current += 1;
+        swipedRef.current.clear();
+        setLoading(true);
+      }
       try {
-        setData(await apiFetch<OtoBridgeResponse>('/api/musubi/oto'));
+        const res = await apiFetch<OtoBridgeResponse>('/api/musubi/oto');
+        if (silent) {
+          setData((prev) => {
+            if (!prev) return res;
+            const top = prev.deck[0] && !swipedRef.current.has(prev.deck[0].id) ? prev.deck[0] : null;
+            const fresh = res.deck.filter((x) => !swipedRef.current.has(x.id) && x.id !== top?.id);
+            return { ...res, deck: top ? [top, ...fresh] : fresh };
+          });
+        } else {
+          setData(res);
+        }
       } catch (e) {
         toast.error(String(e));
       } finally {
@@ -251,6 +249,17 @@ export function OtoMatchView({
   }, [load]);
 
   const track = data?.deck[0];
+  const nextTrack = data?.deck[1];
+
+  useEffect(() => {
+    for (const next of (data?.deck ?? []).slice(1, 3)) {
+      if (!next.artworkUrl) continue;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = next.artworkUrl;
+      if (typeof img.decode === 'function') img.decode().catch(() => {});
+    }
+  }, [track?.id]);
 
   useEffect(() => {
     setPlaying(false);
@@ -260,6 +269,42 @@ export function OtoMatchView({
       audioRef.current.currentTime = 0;
     }
   }, [track?.id, track?.previewUrl, track?.youtubeEmbedUrl]);
+
+  // Single-attempt lazy lyrics lookup per track (zero retries if unavailable)
+  useEffect(() => {
+    if (!track) return;
+    if (track.lyrics || track.isInstrumental) return;
+    if (lyricsCache[track.id] || requestedLyricsRef.current.has(track.id)) return;
+    requestedLyricsRef.current.add(track.id);
+    let live = true;
+    setLyricsLoading(true);
+    apiFetch<OtoLyricsPayload>(`/api/musubi/oto/${encodeURIComponent(track.id)}/lyrics`)
+      .then((res) => {
+        if (live && res) {
+          setLyricsCache((prev) => ({ ...prev, [track.id]: res }));
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setLyricsCache((prev) => ({
+            ...prev,
+            [track.id]: {
+              id: track.id,
+              isInstrumental: Boolean(track.isInstrumental),
+              lyrics: null,
+              lyricsSource: null,
+              songMeaning: track.songMeaning ?? null,
+            },
+          }));
+        }
+      })
+      .finally(() => {
+        if (live) setLyricsLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [apiFetch, track, lyricsCache]);
 
   const togglePlay = () => {
     const el = audioRef.current;
@@ -272,34 +317,102 @@ export function OtoMatchView({
     }
   };
 
-  const act = async (action: OtoAction) => {
-    if (!track || busy) return;
-    setBusy(true);
-    try {
-      await apiFetch('/api/musubi/oto/feedback', {
-        method: 'POST',
-        body: JSON.stringify({
-          itemId: track.id,
-          action,
-          title: track.title,
-          tags: track.musicGenres,
-          meta: { artist: track.artist },
-        }),
-      });
-      await load(true);
-      if (action === 'want') toast.success(`Đã lưu "${track.title}" vào Vibe Playlist`);
-    } catch (e) {
-      toast.error(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const act = useCallback(
+    (action: OtoAction, targetTrack = track) => {
+      if (!targetTrack) return;
+      const current = targetTrack;
+      const epoch = epochRef.current;
+      swipedRef.current.add(current.id);
+      if (audioRef.current) audioRef.current.pause();
+      setPlaying(false);
+      if (action === 'want') toast.success(`Đã lưu "${current.title}" vào Vibe Playlist`);
+
+      const delta = action === 'want' ? 1.3 : action === 'listened' ? 0.6 : -0.9;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              deck: prev.deck.filter((t) => t.id !== current.id),
+              radar: {
+                genres: applyOptimisticRadarAxes(prev.radar.genres, current.musicGenres, delta, 8),
+                moods: applyOptimisticRadarAxes(prev.radar.moods, current.moods, delta, 8),
+                eras: applyOptimisticRadarAxes(prev.radar.eras, [current.era], delta * 0.8, 6),
+              },
+              saved:
+                action === 'want' || action === 'listened'
+                  ? [
+                      {
+                        id: current.id,
+                        action,
+                        title: current.title,
+                        artist: current.artist,
+                        musicGenres: current.musicGenres,
+                      },
+                      ...prev.saved.filter((s) => s.id !== current.id),
+                    ]
+                  : prev.saved,
+              feedbackStats: {
+                wants: prev.feedbackStats.wants + (action === 'want' ? 1 : 0),
+                listened: prev.feedbackStats.listened + (action === 'listened' ? 1 : 0),
+                passes: prev.feedbackStats.passes + (action === 'pass' ? 1 : 0),
+                total: prev.feedbackStats.total + 1,
+              },
+            }
+          : prev
+      );
+
+      pendingRef.current += 1;
+      syncChainRef.current = syncChainRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            await apiFetch('/api/musubi/oto/feedback', {
+              method: 'POST',
+              body: JSON.stringify({
+                itemId: current.id,
+                action,
+                title: current.title,
+                tags: current.musicGenres,
+                meta: { artist: current.artist },
+              }),
+            });
+          } catch (e) {
+            swipedRef.current.delete(current.id);
+            toast.error(String(e));
+            void load(false);
+            return;
+          } finally {
+            pendingRef.current = Math.max(0, pendingRef.current - 1);
+          }
+          if (epoch !== epochRef.current || pendingRef.current > 0) return;
+          await load(true);
+        });
+    },
+    [apiFetch, load, track]
+  );
+
+  const handleOtoSwipe = useCallback(
+    (committed: NonNullable<typeof track>, dir: SwipeDirection) => {
+      const action: OtoAction = dir === 'right' ? 'want' : dir === 'left' ? 'pass' : 'listened';
+      act(action, committed);
+    },
+    [act]
+  );
+
+  const swipe = useMusubiSwipe({
+    item: track,
+    itemKey: track?.id,
+    onSwipe: handleOtoSwipe,
+  });
 
   const undo = async () => {
+    epochRef.current += 1;
     setBusy(true);
     try {
+      await syncChainRef.current.catch(() => {});
+      swipedRef.current.clear();
       await apiFetch('/api/musubi/oto/undo', { method: 'POST', body: '{}' });
-      await load(true);
+      setData(await apiFetch<OtoBridgeResponse>('/api/musubi/oto'));
       toast.info('Đã hoàn tác lượt OtoMatch gần nhất');
     } catch (e) {
       toast.error(String(e));
@@ -311,48 +424,84 @@ export function OtoMatchView({
   if (loading) {
     return (
       <div className="musubi-loading">
-        <Compass size={26} className="spin-slow" />
-        <p>Đang ánh xạ Anime Vibe DNA sang dòng nhạc Nhật Bản &amp; nạp audio preview 30s…</p>
+        <Compass size={22} strokeWidth={1.5} className="spin-slow" />
+        <p>Đang ánh xạ Anime Vibe DNA sang dòng nhạc Nhật Bản &amp; nạp audio preview…</p>
       </div>
     );
   }
+
+  const activeLyricsInfo = track ? lyricsCache[track.id] : undefined;
+  const resolvedLyrics = track?.lyrics ?? activeLyricsInfo?.lyrics ?? null;
+  const resolvedMeaning = track?.songMeaning ?? activeLyricsInfo?.songMeaning ?? null;
+  const isInstrumental = Boolean(track?.isInstrumental || activeLyricsInfo?.isInstrumental);
+  const lyricsSource = track?.lyricsSource ?? activeLyricsInfo?.lyricsSource ?? null;
 
   return (
     <div className="yomi-swipe-layout">
       <div className="yomi-swipe-left">
         <div className="yomi-stage-bar">
-          <span className="musubi-eyebrow" style={{ margin: 0, color: '#38bdf8' }}>
-            OTOMATCH · VIBE-TO-SOUND BRIDGE (KHÔNG PHẢI OP/ED)
-          </span>
+          <span className="stage-title">OtoMatch · Kéo phải Đúng vibe · Trái Skip · Lên Đã nghe</span>
           <button
             type="button"
             className="quiet"
-            style={{ padding: '7px 11px' }}
+            style={{ padding: '6px 11px' }}
             disabled={busy || (data?.feedbackStats.total ?? 0) === 0}
             onClick={() => void undo()}
           >
-            <RotateCcw size={13} /> Undo
+            <RotateCcw size={13} strokeWidth={1.5} /> Undo
           </button>
         </div>
 
         {track ? (
           <>
-            <div className="oto-vinyl-card">
+            <MusubiSwipeCardStack
+              cardKey={track.id}
+              className="oto-vinyl-card"
+              ariaLabel={`OtoMatch ${track.title} - ${track.artist}, kéo phải để Đúng vibe, trái để Không hợp, lên để Đã nghe`}
+              swipe={swipe}
+              stamps={{ right: 'VIBE', left: 'SKIP', up: 'LISTENED' }}
+              backCard={
+                nextTrack ? (
+                  <div className="oto-vinyl-card musubi-back-preview">
+                    <div className="oto-art-row">
+                      <div className="oto-sleeve">
+                        {nextTrack.artworkUrl ? (
+                          <img src={nextTrack.artworkUrl} alt="" draggable={false} />
+                        ) : (
+                          <div className="oto-disc-fallback">
+                            <Disc3 size={34} strokeWidth={1.25} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="oto-meta-head">
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--sem-positive)' }}>
+                          NEXT · {nextTrack.matchScore}% VIBE
+                        </span>
+                        <h3>{nextTrack.title}</h3>
+                        <p className="oto-artist">{nextTrack.artist}</p>
+                      </div>
+                    </div>
+                  </div>
+                ) : undefined
+              }
+            >
               <div className="oto-art-row">
-                <div className={'oto-disc ' + (playing ? 'spinning' : '')}>
+                <div className={'oto-sleeve ' + (playing ? 'playing' : '')}>
                   {track.artworkUrl ? (
-                    <img src={track.artworkUrl} alt={track.album} />
+                    <img src={track.artworkUrl} alt={track.album} draggable={false} />
                   ) : (
                     <div className="oto-disc-fallback">
-                      <Disc3 size={48} />
+                      <Disc3 size={40} strokeWidth={1.25} />
                     </div>
                   )}
                 </div>
                 <div className="oto-meta-head">
-                  <span className="yomi-match">{track.matchScore}% VIBE MATCH</span>
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--sem-positive)' }}>
+                    {track.matchScore}% VIBE MATCH · {track.era}
+                  </span>
                   <h3>{track.title}</h3>
                   <p className="oto-artist">
-                    {track.artist} · <small>{track.album} ({track.year})</small>
+                    {track.artist} · {track.album} ({track.year})
                   </p>
                   <div className="yomi-tags">
                     {track.musicGenres.map((g) => (
@@ -360,12 +509,11 @@ export function OtoMatchView({
                         {g}
                       </span>
                     ))}
-                    <span className="tag tag-theme">{track.era}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="oto-player-bar">
+              <div className="oto-player-bar" {...stopSwipeDrag}>
                 <div className="oto-player-top">
                   {(track.previewUrl || track.youtubeEmbedUrl) && (
                     <div className="oto-mode-tabs" role="tablist">
@@ -374,11 +522,9 @@ export function OtoMatchView({
                         role="tab"
                         aria-selected={playerMode === 'preview'}
                         className={playerMode === 'preview' ? 'active' : ''}
-                        onClick={() => {
-                          setPlayerMode('preview');
-                        }}
+                        onClick={() => setPlayerMode('preview')}
                       >
-                        🎧 Nghe thử 30s
+                        <Headphones size={12} strokeWidth={1.5} /> Nghe thử 30s
                       </button>
                       {track.youtubeEmbedUrl && (
                         <button
@@ -392,17 +538,17 @@ export function OtoMatchView({
                             setPlayerMode('youtube');
                           }}
                         >
-                          ▶ Nhúng YouTube
+                          <Play size={12} strokeWidth={1.5} /> YouTube
                         </button>
                       )}
                     </div>
                   )}
                   <div className="oto-ext-links">
                     <a href={track.spotifySearchUrl} target="_blank" rel="noopener noreferrer">
-                      Spotify <ExternalLink size={11} />
+                      Spotify <ExternalLink size={11} strokeWidth={1.5} />
                     </a>
                     <a href={track.youtubeMusicUrl} target="_blank" rel="noopener noreferrer">
-                      YT Music <ExternalLink size={11} />
+                      YT Music <ExternalLink size={11} strokeWidth={1.5} />
                     </a>
                   </div>
                 </div>
@@ -417,24 +563,22 @@ export function OtoMatchView({
                     />
                   </div>
                 ) : track.previewUrl ? (
-                  <div className="oto-preview-row">
+                  <div>
                     <audio ref={audioRef} src={track.previewUrl} onEnded={() => setPlaying(false)} preload="none" />
                     <button type="button" className="oto-play-btn" onClick={togglePlay}>
-                      {playing ? <Pause size={16} /> : <Play size={16} />}
+                      {playing ? <Pause size={14} strokeWidth={1.5} /> : <Play size={14} strokeWidth={1.5} />}
                       <span>{playing ? 'Đang phát preview 30s…' : 'Phát preview 30 giây (iTunes JP)'}</span>
                     </button>
                   </div>
                 ) : (
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    <Volume2 size={14} style={{ verticalAlign: 'middle' }} /> Nghe đầy đủ trên Spotify / YouTube Music bên trên
+                  <span className="muted" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Volume2 size={13} strokeWidth={1.5} /> Nghe đầy đủ trên Spotify hoặc YouTube Music
                   </span>
                 )}
               </div>
 
-              <div className="yomi-hook-box" style={{ borderLeftColor: '#38bdf8', background: 'rgba(56,189,248,.08)' }}>
-                <span className="yomi-box-label" style={{ color: '#7dd3fc' }}>
-                  🎵 BỐI CẢNH VĂN HÓA NHẬT BẢN
-                </span>
+              <div className="editorial-note">
+                <span className="editorial-quote-label">Bối cảnh văn hóa Nhật Bản</span>
                 <p>{track.culturalStory}</p>
               </div>
               <div className="yomi-tags">
@@ -445,21 +589,24 @@ export function OtoMatchView({
                 ))}
                 <span className="tag">{track.bpmFeel}</span>
               </div>
-            </div>
+            </MusubiSwipeCardStack>
 
-            <div className="swipe-dock yomi-dock">
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn pass" disabled={busy} onClick={() => void act('pass')}>
-                <X size={19} />
+            <div className="swipe-dock cols-3 yomi-dock">
+              <button type="button" className="dock-btn pass" onClick={() => void swipe.commit('left')}>
+                <X size={17} strokeWidth={1.5} />
                 <span>Không hợp</span>
-              </motion.button>
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn watched" disabled={busy} onClick={() => void act('listened')}>
-                <Check size={18} />
+                <kbd>←</kbd>
+              </button>
+              <button type="button" className="dock-btn watched" onClick={() => void swipe.commit('up')}>
+                <Check size={17} strokeWidth={1.5} />
                 <span>Đã nghe</span>
-              </motion.button>
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn like" disabled={busy} onClick={() => void act('want')}>
-                <Heart size={18} />
-                <span>Đúng vibe ♥</span>
-              </motion.button>
+                <kbd>↑</kbd>
+              </button>
+              <button type="button" className="dock-btn like" onClick={() => void swipe.commit('right')}>
+                <Heart size={16} strokeWidth={1.5} />
+                <span>Đúng vibe</span>
+                <kbd>→</kbd>
+              </button>
             </div>
           </>
         ) : (
@@ -469,7 +616,6 @@ export function OtoMatchView({
 
       <div className="yomi-swipe-right">
         <DomainSvgRadar
-          eyebrow="LIVE OTO VIBE DNA"
           title="Oto Radar"
           tabs={[
             { key: 'genres', label: 'Music Genre', unit: 'GENRES' },
@@ -481,20 +627,97 @@ export function OtoMatchView({
             moods: data?.radar.moods ?? [],
             eras: data?.radar.eras ?? [],
           }}
-          accentHex="#38bdf8"
-          emptyHint="Bấm Đúng vibe ♥ hoặc Không hợp — Oto Radar sẽ học gu nhạc Nhật của bạn (City Pop, Math Rock, Jazz-Hop, Shoegaze...)."
-          footSummary={`♥ ${data?.feedbackStats.wants ?? 0} SAVED · ✓ ${data?.feedbackStats.listened ?? 0} LISTENED · ✕ ${data?.feedbackStats.passes ?? 0} SKIP`}
+          emptyHint="Quẹt Đúng vibe hoặc Không hợp — Oto Radar sẽ học gu nhạc Nhật của bạn (City Pop, Math Rock, Jazz-Hop, Shoegaze...)."
+          footSummary={`${data?.feedbackStats.wants ?? 0} SAVED · ${data?.feedbackStats.listened ?? 0} LISTENED · ${data?.feedbackStats.passes ?? 0} SKIP`}
         />
 
         {track && (
-          <div className="cf-panel" style={{ borderColor: 'rgba(56,189,248,.28)' }}>
+          <section className="cf-panel oto-lyrics-panel" aria-label="Lời bài hát và ý nghĩa">
             <div className="cf-panel-head">
-              <span className="musubi-eyebrow" style={{ margin: 0, color: '#7dd3fc' }}>
-                VIBE-TO-SOUND EXPLANATION
-              </span>
-              <span className="cf-method-pill" style={{ background: 'rgba(56,189,248,.16)', borderColor: 'rgba(125,211,252,.4)', color: '#e0f2fe' }}>
-                Visual &amp; Mood Bridge
-              </span>
+              <h4>
+                <BookText size={15} strokeWidth={1.5} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+                Lyrics &amp; Ý nghĩa bài hát
+              </h4>
+              <div className="oto-mode-tabs" role="tablist" aria-label="Chuyển đổi Ý nghĩa và Lời bài hát">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={lyricsTab === 'meaning'}
+                  className={lyricsTab === 'meaning' ? 'active' : ''}
+                  onClick={() => setLyricsTab('meaning')}
+                >
+                  <Sparkles size={11} strokeWidth={1.5} /> Ý nghĩa
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={lyricsTab === 'lyrics'}
+                  className={lyricsTab === 'lyrics' ? 'active' : ''}
+                  onClick={() => setLyricsTab('lyrics')}
+                >
+                  <Music size={11} strokeWidth={1.5} /> Lyrics
+                </button>
+              </div>
+            </div>
+
+            {lyricsTab === 'meaning' ? (
+              <div className="oto-meaning-body">
+                {resolvedMeaning ? (
+                  <>
+                    <span className="editorial-quote-label">
+                      Ý nghĩa &amp; Cảm hứng · {track.title}
+                    </span>
+                    <p className="cf-detailed-text">{resolvedMeaning}</p>
+                  </>
+                ) : (
+                  <p className="yomi-empty-review">Chưa có ghi chú ý nghĩa chi tiết cho ca khúc này.</p>
+                )}
+              </div>
+            ) : (
+              <div className="oto-lyrics-body">
+                {isInstrumental ? (
+                  <div className="oto-lyrics-empty">
+                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent)' }}>
+                      INSTRUMENTAL TRACK
+                    </span>
+                    <p>Đây là tác phẩm hòa tấu không lời — cảm xúc được truyền tải trọn vẹn qua giai điệu và nhạc cụ.</p>
+                  </div>
+                ) : lyricsLoading && !resolvedLyrics ? (
+                  <p className="yomi-empty-review">Đang tìm lời bài hát từ LRCLIB…</p>
+                ) : resolvedLyrics ? (
+                  <>
+                    <div className="oto-lyrics-scroll">
+                      <pre>{resolvedLyrics}</pre>
+                    </div>
+                    {lyricsSource && (
+                      <span className="mono muted" style={{ fontSize: 10 }}>
+                        NGUỒN LYRICS: {lyricsSource.toUpperCase()}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <div className="oto-lyrics-empty">
+                    <p>Chưa tìm thấy lời bài hát khả dụng từ nguồn công khai cho “{track.title}”.</p>
+                    <a
+                      className="review-link"
+                      href={`https://www.google.com/search?q=${encodeURIComponent(`${track.artist} ${track.title} lyrics`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Tìm lời bài hát đầy đủ <ExternalLink size={11} strokeWidth={1.5} />
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {track && (
+          <div className="cf-panel">
+            <div className="cf-panel-head">
+              <h4>Vibe-to-Sound Bridge</h4>
+              <span className="cf-method-label">Visual &amp; Mood Mapping</span>
             </div>
             <p className="cf-detailed-text">{track.explanation}</p>
             <div className="yomi-tags">
@@ -514,9 +737,12 @@ export function OtoMatchView({
 
         {(data?.saved.length ?? 0) > 0 && (
           <section className="yomi-reviews-box">
-            <h4>
-              <Music size={15} /> Vibe Playlist đã lưu ({data?.saved.length})
-            </h4>
+            <div className="yomi-reviews-head">
+              <h4>
+                <Music size={15} strokeWidth={1.5} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+                Vibe Playlist ({data?.saved.length})
+              </h4>
+            </div>
             <div className="saved-yomi-list">
               {data?.saved.slice(0, 6).map((s) => (
                 <div key={s.id} className="saved-yomi-row">
@@ -534,22 +760,242 @@ export function OtoMatchView({
   );
 }
 
-/** PlayMatch: Visual Novels via VNDB + Swipe + Play Radar. */
-export function PlayMatchView({
-  apiFetch,
+interface PlayTrailerPayload {
+  id: string;
+  title: string;
+  trailerYoutubeId: string | null;
+  trailerEmbedUrl: string | null;
+  trailerSearchUrl: string;
+  source: string;
+}
+
+function PlayTrailerEmbed({
+  item,
+  trailer,
+  loading,
 }: {
-  apiFetch: <T>(path: string, opt?: RequestInit) => Promise<T>;
+  item: PlayVnItem;
+  trailer?: PlayTrailerPayload;
+  loading: boolean;
 }) {
+  const embedUrl = item.trailerEmbedUrl ?? trailer?.trailerEmbedUrl ?? null;
+  const searchUrl =
+    item.trailerSearchUrl ??
+    trailer?.trailerSearchUrl ??
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(`${item.title} visual novel official trailer OP`)}`;
+
+  if (loading && !embedUrl) {
+    return <p className="yomi-empty-review">Đang tìm Game Trailer / Opening trên YouTube…</p>;
+  }
+  if (embedUrl) {
+    return (
+      <div className="play-trailer-wrap">
+        <div className="oto-youtube-frame">
+          <iframe
+            key={embedUrl}
+            loading="lazy"
+            src={embedUrl}
+            title={`${item.title} — Official Game Trailer`}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allowFullScreen
+          />
+        </div>
+        <div className="play-trailer-foot">
+          <span className="mono muted" style={{ fontSize: 10 }}>
+            YOUTUBE TRAILER / OP · {item.title.toUpperCase()}
+          </span>
+          <a className="review-link" href={searchUrl} target="_blank" rel="noopener noreferrer">
+            Mở trên YouTube <ExternalLink size={11} strokeWidth={1.5} />
+          </a>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="trailer-unavailable">
+      Chưa nhúng được trailer trực tiếp cho “{item.title}”.{' '}
+      <a href={searchUrl} target="_blank" rel="noopener noreferrer">
+        Tìm trailer trên YouTube <ExternalLink size={11} strokeWidth={1.5} />
+      </a>
+    </div>
+  );
+}
+
+function PlayDetailModal({
+  item,
+  trailer,
+  trailerLoading,
+  onClose,
+  onOpenShot,
+}: {
+  item: PlayVnItem;
+  trailer?: PlayTrailerPayload;
+  trailerLoading: boolean;
+  onClose: () => void;
+  onOpenShot: (url: string) => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+
+  return (
+    <motion.div
+      className="yomi-modal-backdrop"
+      role="presentation"
+      onClick={onClose}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+    >
+      <motion.section
+        className="yomi-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Thông tin Visual Novel ${item.title}`}
+        onClick={(e) => e.stopPropagation()}
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 12 }}
+        transition={{ duration: 0.2, ease: MUSUBI_EASE_OUT_EXPO }}
+      >
+        <header className="yomi-modal-head">
+          <span>結び MUSUBI · PLAYMATCH · VISUAL NOVEL INFO</span>
+          <button type="button" className="quiet" onClick={onClose} aria-label="Đóng thông tin game">
+            <X size={14} strokeWidth={1.5} /> Đóng
+          </button>
+        </header>
+        <div className="yomi-modal-hero">
+          <div className="yomi-modal-cover">
+            {item.imageUrl ? (
+              <img src={item.imageUrl} alt={item.title} />
+            ) : (
+              <div className="yomi-poster-fallback">
+                <Gamepad2 size={36} strokeWidth={1.25} />
+              </div>
+            )}
+          </div>
+          <div className="yomi-modal-copy">
+            <h2>{item.title}</h2>
+            {item.titleOriginal && item.titleOriginal !== item.title && <p className="yomi-native">{item.titleOriginal}</p>}
+            <div className="yomi-facts">
+              <span className="yomi-fact-match">{item.matchScore}% DNA</span>
+              {item.score !== null && <span className="yomi-fact-score">★ {item.score.toFixed(2)}</span>}
+              <span>{item.lengthLabel}</span>
+              {item.year && <span>{item.year}</span>}
+              {item.platforms.map((p) => (
+                <span key={p}>{p}</span>
+              ))}
+            </div>
+            <blockquote className="editorial-quote">
+              <p>“{item.hook}”</p>
+            </blockquote>
+            <div className="oto-ext-links" style={{ marginTop: 12 }}>
+              <a className="musubi-primary-btn" style={{ marginTop: 0 }} href={item.vndbUrl} target="_blank" rel="noopener noreferrer">
+                Mở trên VNDB <ExternalLink size={13} strokeWidth={1.5} />
+              </a>
+              {item.storeUrl && (
+                <a href={item.storeUrl} target="_blank" rel="noopener noreferrer">
+                  Steam Store <ExternalLink size={12} strokeWidth={1.5} />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="yomi-modal-body">
+          <div className="yomi-modal-section" style={{ borderTop: 0, paddingTop: 0 }}>
+            <h3>
+              <Film size={16} strokeWidth={1.5} /> Game Trailer &amp; Opening
+            </h3>
+            <PlayTrailerEmbed item={item} trailer={trailer} loading={trailerLoading} />
+          </div>
+
+          <div className="yomi-modal-section">
+            <h3>Cốt truyện (Synopsis)</h3>
+            <p className="full-synopsis">{item.synopsis || 'Chưa có mô tả chi tiết cho Visual Novel này.'}</p>
+            <div className="yomi-modal-tags-wrap">
+              {item.genres.map((g) => (
+                <span key={g} className="tag">
+                  {g}
+                </span>
+              ))}
+              {item.themes.map((t) => (
+                <span key={t} className="tag tag-theme">
+                  {t}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {item.screenshots && item.screenshots.length > 0 && (
+            <div className="yomi-modal-section">
+              <h3>Screenshots (VNDB)</h3>
+              <div className="play-shots-grid">
+                {item.screenshots.map((s, idx) => (
+                  <button
+                    key={s.url}
+                    type="button"
+                    className="play-shot-btn"
+                    onClick={() => onOpenShot(s.url)}
+                    title={`Xem screenshot ${idx + 1}`}
+                  >
+                    <img src={s.thumbnail || s.url} alt={`${item.title} screenshot ${idx + 1}`} loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </motion.section>
+    </motion.div>
+  );
+}
+
+/** PlayMatch: Curated Visual Archive (Visual Novels via VNDB) with smooth swipe + Game Trailer in Info. */
+export function PlayMatchView({ apiFetch }: { apiFetch: <T>(path: string, opt?: RequestInit) => Promise<T> }) {
   const [data, setData] = useState<PlayBridgeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [activeShot, setActiveShot] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [trailerCache, setTrailerCache] = useState<Record<string, PlayTrailerPayload>>({});
+  const [trailerLoading, setTrailerLoading] = useState(false);
+
+  const swipedRef = useRef<Set<string>>(new Set());
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const epochRef = useRef(0);
+  const pendingRef = useRef(0);
+  const requestedTrailersRef = useRef<Set<string>>(new Set());
 
   const load = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
+      if (!silent) {
+        epochRef.current += 1;
+        swipedRef.current.clear();
+        setLoading(true);
+      }
       try {
-        setData(await apiFetch<PlayBridgeResponse>('/api/musubi/play'));
+        const res = await apiFetch<PlayBridgeResponse>('/api/musubi/play');
+        if (silent) {
+          setData((prev) => {
+            if (!prev) return res;
+            const top = prev.deck[0] && !swipedRef.current.has(prev.deck[0].id) ? prev.deck[0] : null;
+            const fresh = res.deck.filter((x) => !swipedRef.current.has(x.id) && x.id !== top?.id);
+            return { ...res, deck: top ? [top, ...fresh] : fresh };
+          });
+        } else {
+          setData(res);
+        }
       } catch (e) {
         toast.error(String(e));
       } finally {
@@ -563,36 +1009,160 @@ export function PlayMatchView({
     void load();
   }, [load]);
 
-  const item = data?.deck[0];
+  useEffect(() => {
+    if (!activeShot) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveShot(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeShot]);
 
-  const act = async (action: PlayAction) => {
-    if (!item || busy) return;
-    setBusy(true);
-    try {
-      await apiFetch('/api/musubi/play/feedback', {
-        method: 'POST',
-        body: JSON.stringify({
-          itemId: item.id,
-          action,
-          title: item.title,
-          tags: item.genres,
-          meta: { lengthLabel: item.lengthLabel },
-        }),
-      });
-      await load(true);
-      if (action === 'want') toast.success(`Đã lưu Visual Novel "${item.title}"`);
-    } catch (e) {
-      toast.error(String(e));
-    } finally {
-      setBusy(false);
+  const item = data?.deck[0];
+  const nextItem = data?.deck[1];
+
+  useEffect(() => {
+    for (const next of (data?.deck ?? []).slice(1, 3)) {
+      if (!next.imageUrl) continue;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = next.imageUrl;
+      if (typeof img.decode === 'function') img.decode().catch(() => {});
     }
-  };
+  }, [item?.id]);
+
+  // Single-attempt lazy trailer resolution per VN (cached, zero retries)
+  useEffect(() => {
+    if (!item) return;
+    if (item.trailerEmbedUrl) return;
+    if (trailerCache[item.id] || requestedTrailersRef.current.has(item.id)) return;
+    requestedTrailersRef.current.add(item.id);
+    let live = true;
+    setTrailerLoading(true);
+    const params = new URLSearchParams({ id: item.id, title: item.title });
+    if (item.year) params.set('year', String(item.year));
+    apiFetch<PlayTrailerPayload>(`/api/musubi/play/trailer?${params.toString()}`)
+      .then((res) => {
+        if (live && res) {
+          setTrailerCache((prev) => ({ ...prev, [item.id]: res }));
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setTrailerCache((prev) => ({
+            ...prev,
+            [item.id]: {
+              id: item.id,
+              title: item.title,
+              trailerYoutubeId: null,
+              trailerEmbedUrl: null,
+              trailerSearchUrl:
+                item.trailerSearchUrl ??
+                `https://www.youtube.com/results?search_query=${encodeURIComponent(`${item.title} visual novel official trailer OP`)}`,
+              source: 'unavailable',
+            },
+          }));
+        }
+      })
+      .finally(() => {
+        if (live) setTrailerLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [apiFetch, item, trailerCache]);
+
+  const act = useCallback(
+    (action: PlayAction, targetItem = item) => {
+      if (!targetItem) return;
+      const current = targetItem;
+      const epoch = epochRef.current;
+      swipedRef.current.add(current.id);
+      setActiveShot(null);
+      setDetailOpen(false);
+      if (action === 'want') toast.success(`Đã lưu Visual Novel "${current.title}"`);
+
+      const delta = action === 'want' ? 1.25 : action === 'played' ? 0.6 : -0.9;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              deck: prev.deck.filter((x) => x.id !== current.id),
+              radar: {
+                genres: applyOptimisticRadarAxes(prev.radar.genres, current.genres, delta, 8),
+                themes: applyOptimisticRadarAxes(prev.radar.themes, current.themes, delta * 0.85, 8),
+                lengths: applyOptimisticRadarAxes(prev.radar.lengths, [current.lengthLabel], delta * 0.8, 5),
+              },
+              feedbackStats: {
+                wants: prev.feedbackStats.wants + (action === 'want' ? 1 : 0),
+                played: prev.feedbackStats.played + (action === 'played' ? 1 : 0),
+                passes: prev.feedbackStats.passes + (action === 'pass' ? 1 : 0),
+                total: prev.feedbackStats.total + 1,
+              },
+            }
+          : prev
+      );
+
+      pendingRef.current += 1;
+      syncChainRef.current = syncChainRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            await apiFetch('/api/musubi/play/feedback', {
+              method: 'POST',
+              body: JSON.stringify({
+                itemId: current.id,
+                action,
+                title: current.title,
+                tags: current.genres,
+                meta: { lengthLabel: current.lengthLabel },
+              }),
+            });
+          } catch (e) {
+            swipedRef.current.delete(current.id);
+            toast.error(String(e));
+            void load(false);
+            return;
+          } finally {
+            pendingRef.current = Math.max(0, pendingRef.current - 1);
+          }
+          if (epoch !== epochRef.current || pendingRef.current > 0) return;
+          await load(true);
+        });
+    },
+    [apiFetch, item, load]
+  );
+
+  const handlePlaySwipe = useCallback(
+    (committed: PlayVnItem, dir: SwipeDirection) => {
+      const action: PlayAction = dir === 'right' ? 'want' : dir === 'left' ? 'pass' : 'played';
+      act(action, committed);
+    },
+    [act]
+  );
+
+  const openDetail = useCallback(() => setDetailOpen(true), []);
+
+  const swipe = useMusubiSwipe({
+    item,
+    itemKey: item?.id,
+    disabled: detailOpen || Boolean(activeShot),
+    onSwipe: handlePlaySwipe,
+    onSwipeDown: openDetail,
+  });
 
   const undo = async () => {
+    epochRef.current += 1;
     setBusy(true);
     try {
+      await syncChainRef.current.catch(() => {});
+      swipedRef.current.clear();
       await apiFetch('/api/musubi/play/undo', { method: 'POST', body: '{}' });
-      await load(true);
+      setData(await apiFetch<PlayBridgeResponse>('/api/musubi/play'));
       toast.info('Đã hoàn tác lượt PlayMatch gần nhất');
     } catch (e) {
       toast.error(String(e));
@@ -604,27 +1174,27 @@ export function PlayMatchView({
   if (loading) {
     return (
       <div className="musubi-loading">
-        <Compass size={26} className="spin-slow" />
+        <Compass size={22} strokeWidth={1.5} className="spin-slow" />
         <p>Đang tải Visual Novels từ VNDB &amp; đối chiếu Taste DNA…</p>
       </div>
     );
   }
 
+  const activeTrailer = item ? trailerCache[item.id] : undefined;
+
   return (
     <div className="yomi-swipe-layout">
       <div className="yomi-swipe-left">
         <div className="yomi-stage-bar">
-          <span className="musubi-eyebrow" style={{ margin: 0, color: '#a78bfa' }}>
-            PLAYMATCH · VISUAL NOVELS ({data?.source === 'vndb' ? 'VNDB LIVE' : 'OFFLINE'})
-          </span>
+          <span className="stage-title">PlayMatch · Kéo phải Muốn chơi · Trái Skip · Xuống Trailer &amp; Info</span>
           <button
             type="button"
             className="quiet"
-            style={{ padding: '7px 11px' }}
+            style={{ padding: '6px 11px' }}
             disabled={busy || (data?.feedbackStats.total ?? 0) === 0}
             onClick={() => void undo()}
           >
-            <RotateCcw size={13} /> Undo
+            <RotateCcw size={13} strokeWidth={1.5} /> Undo
           </button>
         </div>
 
@@ -632,37 +1202,61 @@ export function PlayMatchView({
 
         {item ? (
           <>
-            <div className="yomi-swipe-card" style={{ cursor: 'default', borderColor: 'rgba(167,139,250,.38)' }}>
+            <MusubiSwipeCardStack
+              cardKey={item.id}
+              className="yomi-swipe-card"
+              ariaLabel={`PlayMatch ${item.title}, kéo phải để Muốn chơi, trái để Skip, lên để Đã chơi, xuống để xem Trailer và Info`}
+              disabled={detailOpen || Boolean(activeShot)}
+              swipe={swipe}
+              stamps={{ right: 'PLAY', left: 'SKIP', up: 'PLAYED', down: 'TRAILER' }}
+              backCard={
+                nextItem ? (
+                  <div className="yomi-swipe-card musubi-back-preview">
+                    <div className="yomi-swipe-cover-band">
+                      {nextItem.imageUrl ? (
+                        <img src={nextItem.imageUrl} alt="" draggable={false} />
+                      ) : (
+                        <div className="yomi-poster-fallback">
+                          <Gamepad2 size={36} strokeWidth={1.25} />
+                        </div>
+                      )}
+                      <div className="yomi-swipe-cover-scrim" />
+                    </div>
+                    <div className="yomi-swipe-body">
+                      <h3>{nextItem.title}</h3>
+                      <span className="yomi-meta">{nextItem.lengthLabel} · {nextItem.matchScore}% DNA</span>
+                    </div>
+                  </div>
+                ) : undefined
+              }
+            >
               <div className="yomi-swipe-cover-band">
                 {item.imageUrl ? (
-                  <img src={item.imageUrl} alt={item.title} />
+                  <img src={item.imageUrl} alt={item.title} draggable={false} />
                 ) : (
-                  <div className="yomi-poster-fallback" style={{ color: '#a78bfa' }}>
-                    <Gamepad2 size={44} />
+                  <div className="yomi-poster-fallback">
+                    <Gamepad2 size={38} strokeWidth={1.25} />
                   </div>
                 )}
                 <div className="yomi-swipe-cover-scrim" />
                 <div className="yomi-top-badges">
-                  <span className="yomi-format novel">{item.lengthLabel}</span>
-                  <span className="yomi-match">{item.matchScore}% DNA</span>
-                </div>
-                {item.score !== null && (
-                  <span className="yomi-score">
-                    <Star size={10} fill="currentColor" /> {item.score.toFixed(2)}
+                  <span className="yomi-format">{item.lengthLabel}</span>
+                  <span className="yomi-match">
+                    {item.matchScore}% DNA{item.score !== null ? ` · ★ ${item.score.toFixed(1)}` : ''}
                   </span>
-                )}
+                </div>
               </div>
               <div className="yomi-swipe-body">
-                <h3>{item.title}</h3>
-                <span className="yomi-meta">
-                  {item.year ?? '—'} · {item.platforms.join(' · ')}
-                </span>
-                <div className="yomi-hook-box" style={{ borderLeftColor: '#a78bfa', background: 'rgba(139,92,246,.08)' }}>
-                  <span className="yomi-box-label" style={{ color: '#d8b4fe' }}>
-                    ✦ STORY HOOK
+                <div>
+                  <h3>{item.title}</h3>
+                  <span className="yomi-meta">
+                    {item.year ?? '—'} · {item.platforms.join(' · ')}
                   </span>
-                  <p>“{item.hook}”</p>
                 </div>
+                <blockquote className="editorial-quote">
+                  <span className="editorial-quote-label">Story Hook</span>
+                  <p>“{item.hook}”</p>
+                </blockquote>
                 <div className="yomi-tags">
                   {item.genres.map((g) => (
                     <span key={g} className="tag">
@@ -676,9 +1270,9 @@ export function PlayMatchView({
                   ))}
                 </div>
                 {item.screenshots && item.screenshots.length > 0 && (
-                  <div className="play-shots-wrap">
-                    <span className="yomi-box-label" style={{ color: '#c4b5fd', marginBottom: 6 }}>
-                      🎮 GAME SCREENSHOTS (VNDB)
+                  <div className="play-shots-wrap" {...stopSwipeDrag}>
+                    <span className="editorial-quote-label" style={{ marginBottom: 8 }}>
+                      Screenshots (VNDB)
                     </span>
                     <div className="play-shots-grid">
                       {item.screenshots.map((s, idx) => (
@@ -695,43 +1289,43 @@ export function PlayMatchView({
                     </div>
                   </div>
                 )}
-                <div className="oto-ext-links">
+                <div className="oto-ext-links" {...stopSwipeDrag}>
+                  <button type="button" className="play-info-trigger" onClick={() => setDetailOpen(true)}>
+                    <Film size={12} strokeWidth={1.5} /> Info &amp; Game Trailer
+                  </button>
                   <a href={item.vndbUrl} target="_blank" rel="noopener noreferrer">
-                    VNDB Official <ExternalLink size={11} />
+                    VNDB Official <ExternalLink size={11} strokeWidth={1.5} />
                   </a>
                   {item.storeUrl && (
                     <a href={item.storeUrl} target="_blank" rel="noopener noreferrer">
-                      Steam Store <ExternalLink size={11} />
+                      Steam Store <ExternalLink size={11} strokeWidth={1.5} />
                     </a>
                   )}
                 </div>
               </div>
-            </div>
+            </MusubiSwipeCardStack>
 
-            {activeShot && (
-              <div className="play-lightbox" role="dialog" aria-label="VNDB Screenshot Preview" onClick={() => setActiveShot(null)}>
-                <div className="play-lightbox-inner" onClick={(e) => e.stopPropagation()}>
-                  <button type="button" className="play-lightbox-close" onClick={() => setActiveShot(null)}>
-                    <X size={18} />
-                  </button>
-                  <img src={activeShot} alt={`${item.title} screenshot full`} />
-                </div>
-              </div>
-            )}
-
-            <div className="swipe-dock yomi-dock">
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn pass" disabled={busy} onClick={() => void act('pass')}>
-                <X size={19} />
+            <div className="swipe-dock yomi-dock" role="group" aria-label="Thao tác nhanh PlayMatch">
+              <button type="button" className="dock-btn pass" onClick={() => void swipe.commit('left')}>
+                <X size={17} strokeWidth={1.5} />
                 <span>Skip</span>
-              </motion.button>
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn watched" disabled={busy} onClick={() => void act('played')}>
-                <Check size={18} />
+                <kbd>←</kbd>
+              </button>
+              <button type="button" className="dock-btn watched" onClick={() => void swipe.commit('up')}>
+                <Check size={17} strokeWidth={1.5} />
                 <span>Đã chơi</span>
-              </motion.button>
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn like" disabled={busy} onClick={() => void act('want')}>
-                <Heart size={18} />
+                <kbd>↑</kbd>
+              </button>
+              <button type="button" className="dock-btn details" onClick={() => setDetailOpen(true)}>
+                <Info size={16} strokeWidth={1.5} />
+                <span>Info &amp; Trailer</span>
+                <kbd>↓</kbd>
+              </button>
+              <button type="button" className="dock-btn like" onClick={() => void swipe.commit('right')}>
+                <Heart size={16} strokeWidth={1.5} />
                 <span>Muốn chơi</span>
-              </motion.button>
+                <kbd>→</kbd>
+              </button>
             </div>
           </>
         ) : (
@@ -741,7 +1335,6 @@ export function PlayMatchView({
 
       <div className="yomi-swipe-right">
         <DomainSvgRadar
-          eyebrow="LIVE PLAY TASTE DNA"
           title="Play Radar"
           tabs={[
             { key: 'genres', label: 'Genre Radar', unit: 'GENRES' },
@@ -751,43 +1344,97 @@ export function PlayMatchView({
             genres: data?.radar.genres ?? [],
             lengths: data?.radar.lengths ?? [],
           }}
-          accentHex="#a78bfa"
           emptyHint="Quẹt Muốn chơi hoặc Đã chơi vài Visual Novel — Play Radar sẽ cập nhật gu game cốt truyện của bạn."
-          footSummary={`♥ ${data?.feedbackStats.wants ?? 0} WANT · ✓ ${data?.feedbackStats.played ?? 0} PLAYED · ✕ ${data?.feedbackStats.passes ?? 0} SKIP`}
+          footSummary={`${data?.feedbackStats.wants ?? 0} WANT · ${data?.feedbackStats.played ?? 0} PLAYED · ${data?.feedbackStats.passes ?? 0} SKIP`}
         />
         {item && (
-          <div className="cf-panel" style={{ borderColor: 'rgba(167,139,250,.28)' }}>
+          <div className="cf-panel">
             <div className="cf-panel-head">
-              <span className="musubi-eyebrow" style={{ margin: 0, color: '#d8b4fe' }}>
-                VN BRIDGE EXPLANATION
-              </span>
-              <span className="cf-method-pill" style={{ background: 'rgba(139,92,246,.2)', borderColor: 'rgba(196,181,253,.4)' }}>
-                VNDB + Taste DNA
-              </span>
+              <h4>Visual Novel Bridge</h4>
+              <span className="cf-method-label">VNDB + Taste DNA</span>
             </div>
             <p className="cf-detailed-text">{item.explanation}</p>
           </div>
         )}
+        {item && (
+          <section className="cf-panel" aria-label="Game Trailer và Thông tin">
+            <div className="cf-panel-head">
+              <h4>
+                <Film size={15} strokeWidth={1.5} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+                Game Trailer &amp; Info
+              </h4>
+              <button type="button" className="quiet" style={{ padding: '5px 10px', fontSize: 11 }} onClick={() => setDetailOpen(true)}>
+                Mở toàn bộ Info
+              </button>
+            </div>
+            <PlayTrailerEmbed item={item} trailer={activeTrailer} loading={trailerLoading} />
+            {item.synopsis && (
+              <p className="cf-detailed-text">
+                {item.synopsis.slice(0, 240)}
+                {item.synopsis.length > 240 ? '…' : ''}
+              </p>
+            )}
+          </section>
+        )}
       </div>
+
+      <AnimatePresence>
+        {detailOpen && item && (
+          <PlayDetailModal
+            item={item}
+            trailer={activeTrailer}
+            trailerLoading={trailerLoading}
+            onClose={() => setDetailOpen(false)}
+            onOpenShot={(url) => setActiveShot(url)}
+          />
+        )}
+      </AnimatePresence>
+
+      {activeShot && item && (
+        <div className="play-lightbox" role="dialog" aria-label="VNDB Screenshot Preview" onClick={() => setActiveShot(null)}>
+          <div className="play-lightbox-inner" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="play-lightbox-close" onClick={() => setActiveShot(null)} aria-label="Đóng ảnh">
+              <X size={16} strokeWidth={1.5} />
+            </button>
+            <img src={activeShot} alt={`${item.title} screenshot full`} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-/** TabiMatch: Seichi Junrei & Cultural Pilgrimage in Japan. */
-export function TabiMatchView({
-  apiFetch,
-}: {
-  apiFetch: <T>(path: string, opt?: RequestInit) => Promise<T>;
-}) {
+/** TabiMatch: Japanese Travel Monograph with smooth swipe + Side-by-Side Embedded Street View / Map. */
+export function TabiMatchView({ apiFetch }: { apiFetch: <T>(path: string, opt?: RequestInit) => Promise<T> }) {
   const [data, setData] = useState<TabiBridgeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [mapMode, setMapMode] = useState<'streetview' | 'map'>('streetview');
+
+  const swipedRef = useRef<Set<string>>(new Set());
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const epochRef = useRef(0);
+  const pendingRef = useRef(0);
 
   const load = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
+      if (!silent) {
+        epochRef.current += 1;
+        swipedRef.current.clear();
+        setLoading(true);
+      }
       try {
-        setData(await apiFetch<TabiBridgeResponse>('/api/musubi/tabi'));
+        const res = await apiFetch<TabiBridgeResponse>('/api/musubi/tabi');
+        if (silent) {
+          setData((prev) => {
+            if (!prev) return res;
+            const top = prev.deck[0] && !swipedRef.current.has(prev.deck[0].id) ? prev.deck[0] : null;
+            const fresh = res.deck.filter((x) => !swipedRef.current.has(x.id) && x.id !== top?.id);
+            return { ...res, deck: top ? [top, ...fresh] : fresh };
+          });
+        } else {
+          setData(res);
+        }
       } catch (e) {
         toast.error(String(e));
       } finally {
@@ -802,35 +1449,99 @@ export function TabiMatchView({
   }, [load]);
 
   const spot = data?.deck[0];
+  const nextSpot = data?.deck[1];
 
-  const act = async (action: TabiAction) => {
-    if (!spot || busy) return;
-    setBusy(true);
-    try {
-      await apiFetch('/api/musubi/tabi/feedback', {
-        method: 'POST',
-        body: JSON.stringify({
-          itemId: spot.id,
-          action,
-          title: spot.name,
-          tags: spot.atmosphere,
-          meta: { prefecture: spot.prefecture },
-        }),
-      });
-      await load(true);
-      if (action === 'want') toast.success(`Đã lưu "${spot.name}" vào hành trình Nhật Bản`);
-    } catch (e) {
-      toast.error(String(e));
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    for (const next of (data?.deck ?? []).slice(1, 3)) {
+      if (!next.imageUrl) continue;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = next.imageUrl;
+      if (typeof img.decode === 'function') img.decode().catch(() => {});
     }
-  };
+  }, [spot?.id]);
+
+  const act = useCallback(
+    (action: TabiAction, targetSpot = spot) => {
+      if (!targetSpot) return;
+      const current = targetSpot;
+      const epoch = epochRef.current;
+      swipedRef.current.add(current.id);
+      if (action === 'want') toast.success(`Đã lưu "${current.name}" vào hành trình Nhật Bản`);
+
+      const delta = action === 'want' ? 1.25 : action === 'visited' ? 0.65 : -0.9;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              deck: prev.deck.filter((x) => x.id !== current.id),
+              radar: {
+                atmospheres: applyOptimisticRadarAxes(prev.radar.atmospheres, current.atmosphere, delta, 8),
+                regions: applyOptimisticRadarAxes(prev.radar.regions, [current.region], delta, 6),
+                seasons: applyOptimisticRadarAxes(prev.radar.seasons, [current.bestSeason], delta * 0.7, 5),
+              },
+              feedbackStats: {
+                wants: prev.feedbackStats.wants + (action === 'want' ? 1 : 0),
+                visited: prev.feedbackStats.visited + (action === 'visited' ? 1 : 0),
+                passes: prev.feedbackStats.passes + (action === 'pass' ? 1 : 0),
+                total: prev.feedbackStats.total + 1,
+              },
+            }
+          : prev
+      );
+
+      pendingRef.current += 1;
+      syncChainRef.current = syncChainRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            await apiFetch('/api/musubi/tabi/feedback', {
+              method: 'POST',
+              body: JSON.stringify({
+                itemId: current.id,
+                action,
+                title: current.name,
+                tags: current.atmosphere,
+                meta: { prefecture: current.prefecture },
+              }),
+            });
+          } catch (e) {
+            swipedRef.current.delete(current.id);
+            toast.error(String(e));
+            void load(false);
+            return;
+          } finally {
+            pendingRef.current = Math.max(0, pendingRef.current - 1);
+          }
+          if (epoch !== epochRef.current || pendingRef.current > 0) return;
+          await load(true);
+        });
+    },
+    [apiFetch, load, spot]
+  );
+
+  const handleTabiSwipe = useCallback(
+    (committed: NonNullable<typeof spot>, dir: SwipeDirection) => {
+      const action: TabiAction = dir === 'right' ? 'want' : dir === 'left' ? 'pass' : 'visited';
+      act(action, committed);
+    },
+    [act]
+  );
+
+  const swipe = useMusubiSwipe({
+    item: spot,
+    itemKey: spot?.id,
+    onSwipe: handleTabiSwipe,
+  });
 
   const undo = async () => {
+    epochRef.current += 1;
     setBusy(true);
     try {
+      await syncChainRef.current.catch(() => {});
+      swipedRef.current.clear();
       await apiFetch('/api/musubi/tabi/undo', { method: 'POST', body: '{}' });
-      await load(true);
+      setData(await apiFetch<TabiBridgeResponse>('/api/musubi/tabi'));
       toast.info('Đã hoàn tác lượt TabiMatch gần nhất');
     } catch (e) {
       toast.error(String(e));
@@ -839,10 +1550,23 @@ export function TabiMatchView({
     }
   };
 
+  const mapUrls = useMemo(() => {
+    if (!spot) return null;
+    const coord = `${spot.coordinates.lat.toFixed(6)},${spot.coordinates.lng.toFixed(6)}`;
+    return {
+      streetViewUrl:
+        spot.streetViewUrl ?? `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${coord}`,
+      streetViewEmbedUrl:
+        spot.streetViewEmbedUrl ??
+        `https://maps.google.com/maps?q=&layer=c&cbll=${coord}&cbp=11,0,0,0,0&output=svembed`,
+      mapEmbedUrl: spot.mapEmbedUrl ?? `https://maps.google.com/maps?q=${coord}&z=16&output=embed`,
+    };
+  }, [spot]);
+
   if (loading) {
     return (
       <div className="musubi-loading">
-        <Compass size={26} className="spin-slow" />
+        <Compass size={22} strokeWidth={1.5} className="spin-slow" />
         <p>Đang ánh xạ không khí Anime sang bản đồ văn hóa &amp; Seichi Junrei Nhật Bản…</p>
       </div>
     );
@@ -852,64 +1576,79 @@ export function TabiMatchView({
     <div className="yomi-swipe-layout">
       <div className="yomi-swipe-left">
         <div className="yomi-stage-bar">
-          <span className="musubi-eyebrow" style={{ margin: 0, color: '#34d399' }}>
-            TABIMATCH · SEICHI JUNREI &amp; VĂN HÓA NHẬT BẢN
-          </span>
+          <span className="stage-title">TabiMatch · Kéo phải Muốn đến · Trái Skip · Lên Đã đi</span>
           <button
             type="button"
             className="quiet"
-            style={{ padding: '7px 11px' }}
+            style={{ padding: '6px 11px' }}
             disabled={busy || (data?.feedbackStats.total ?? 0) === 0}
             onClick={() => void undo()}
           >
-            <RotateCcw size={13} /> Undo
+            <RotateCcw size={13} strokeWidth={1.5} /> Undo
           </button>
         </div>
 
         {spot ? (
           <>
-            <div className="tabi-postcard">
+            <MusubiSwipeCardStack
+              cardKey={spot.id}
+              className="tabi-postcard"
+              ariaLabel={`TabiMatch ${spot.name}, kéo phải để Muốn đến, trái để Skip, lên để Đã đi`}
+              swipe={swipe}
+              stamps={{ right: 'GO', left: 'SKIP', up: 'VISITED' }}
+              backCard={
+                nextSpot ? (
+                  <div className="tabi-postcard musubi-back-preview">
+                    {nextSpot.imageUrl && (
+                      <div className="tabi-photo-banner">
+                        <img src={nextSpot.imageUrl} alt="" draggable={false} />
+                      </div>
+                    )}
+                    <div className="tabi-postcard-head">
+                      <div>
+                        <span className="tabi-region-line">
+                          <MapPin size={11} strokeWidth={1.5} /> NEXT · {nextSpot.prefecture}
+                        </span>
+                        <h3>{nextSpot.name}</h3>
+                      </div>
+                    </div>
+                  </div>
+                ) : undefined
+              }
+            >
               {spot.imageUrl && (
                 <div className="tabi-photo-banner">
-                  <img src={spot.imageUrl} alt={`${spot.name} — ảnh thực tế tại Nhật Bản`} loading="lazy" />
-                  <div className="tabi-photo-scrim" />
-                  <span className="tabi-photo-badge">📸 ẢNH THỰC TẾ · {spot.prefecture.toUpperCase()}</span>
+                  <img src={spot.imageUrl} alt={`${spot.name} — ảnh thực tế tại Nhật Bản`} loading="lazy" draggable={false} />
                 </div>
               )}
               <div className="tabi-postcard-head">
                 <div>
-                  <span className="tabi-region-pill">
-                    <MapPin size={12} /> {spot.prefecture} · {spot.region}
+                  <span className="tabi-region-line">
+                    <MapPin size={11} strokeWidth={1.5} /> {spot.prefecture} · {spot.region} · {spot.bestSeason}
                   </span>
                   <h3>{spot.name}</h3>
-                  <small className="yomi-native">{spot.nameJa} · Mùa đẹp nhất: {spot.bestSeason}</small>
+                  <small className="yomi-native">{spot.nameJa}</small>
                 </div>
                 <span className="yomi-match">{spot.matchScore}% VIBE</span>
               </div>
 
+              <blockquote className="editorial-quote">
+                <span className="editorial-quote-label">Không gian &amp; Cảm hứng</span>
+                <p>“{spot.hook}”</p>
+              </blockquote>
+
               {spot.sceneConnection && (
-                <div className="tabi-scene-box">
-                  <span className="yomi-box-label" style={{ color: '#f9a8d4' }}>
-                    🎬 KHUNG HÌNH ANIME ↔ NGOÀI ĐỜI · {spot.sceneConnection.animeTitle}
-                  </span>
+                <div className="editorial-note">
+                  <span className="editorial-quote-label">Khung hình Anime ↔ Ngoài đời · {spot.sceneConnection.animeTitle}</span>
                   <p>{spot.sceneConnection.sceneDescription}</p>
-                  <p className="tabi-scene-real">{spot.sceneConnection.realLifeNote}</p>
+                  <p style={{ marginTop: 6, color: 'var(--ink-primary)' }}>{spot.sceneConnection.realLifeNote}</p>
                 </div>
               )}
 
-              <div className="yomi-hook-box" style={{ borderLeftColor: '#34d399', background: 'rgba(16,185,129,.08)' }}>
-                <span className="yomi-box-label" style={{ color: '#6ee7b7' }}>
-                  🏮 KHÔNG GIAN &amp; CẢM HỨNG
-                </span>
-                <p>“{spot.hook}”</p>
-              </div>
-
-              <div className="yomi-review-snippet" style={{ borderLeftColor: '#f59e0b', background: 'rgba(245,158,11,.07)' }}>
-                <span className="yomi-box-label" style={{ color: '#fde68a' }}>
-                  ⛩️ CÂU CHUYỆN VĂN HÓA &amp; MẸO ĐI THỰC TẾ
-                </span>
+              <div className="editorial-note">
+                <span className="editorial-quote-label">Ghi chú văn hóa &amp; Lộ trình</span>
                 <p>{spot.culturalStory}</p>
-                <p style={{ marginTop: 6, color: '#a7f3d0', fontSize: 12 }}>Tip: {spot.travelTip}</p>
+                <p className="tabi-tip">Tip: {spot.travelTip}</p>
               </div>
 
               <div className="yomi-tags">
@@ -925,27 +1664,35 @@ export function TabiMatchView({
                 ))}
               </div>
 
-              <div className="oto-ext-links">
+              <div className="oto-ext-links" {...stopSwipeDrag}>
                 <a href={spot.mapsUrl} target="_blank" rel="noopener noreferrer">
-                  Mở trên Google Maps ({spot.coordinates.lat.toFixed(2)}, {spot.coordinates.lng.toFixed(2)}){' '}
-                  <ExternalLink size={11} />
+                  Google Maps ({spot.coordinates.lat.toFixed(2)}, {spot.coordinates.lng.toFixed(2)}){' '}
+                  <ExternalLink size={11} strokeWidth={1.5} />
                 </a>
+                {mapUrls && (
+                  <a href={mapUrls.streetViewUrl} target="_blank" rel="noopener noreferrer">
+                    Mở Street View <ExternalLink size={11} strokeWidth={1.5} />
+                  </a>
+                )}
               </div>
-            </div>
+            </MusubiSwipeCardStack>
 
-            <div className="swipe-dock yomi-dock">
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn pass" disabled={busy} onClick={() => void act('pass')}>
-                <X size={19} />
+            <div className="swipe-dock cols-3 yomi-dock">
+              <button type="button" className="dock-btn pass" onClick={() => void swipe.commit('left')}>
+                <X size={17} strokeWidth={1.5} />
                 <span>Skip</span>
-              </motion.button>
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn watched" disabled={busy} onClick={() => void act('visited')}>
-                <Check size={18} />
+                <kbd>←</kbd>
+              </button>
+              <button type="button" className="dock-btn watched" onClick={() => void swipe.commit('up')}>
+                <Check size={17} strokeWidth={1.5} />
                 <span>Đã đi</span>
-              </motion.button>
-              <motion.button whileTap={{ scale: 0.93 }} type="button" className="dock-btn like" disabled={busy} onClick={() => void act('want')}>
-                <Heart size={18} />
-                <span>Muốn đến ♥</span>
-              </motion.button>
+                <kbd>↑</kbd>
+              </button>
+              <button type="button" className="dock-btn like" onClick={() => void swipe.commit('right')}>
+                <Heart size={16} strokeWidth={1.5} />
+                <span>Muốn đến</span>
+                <kbd>→</kbd>
+              </button>
             </div>
           </>
         ) : (
@@ -953,33 +1700,67 @@ export function TabiMatchView({
         )}
       </div>
 
+      {/* Right column: Street View & Map directly beside the active TabiMatch location card */}
       <div className="yomi-swipe-right">
-        <DomainSvgRadar
-          eyebrow="LIVE TABI VIBE DNA"
-          title="Tabi Radar"
-          tabs={[
-            { key: 'atmospheres', label: 'Atmosphere', unit: 'VIBES' },
-            { key: 'regions', label: 'Region', unit: 'REGIONS' },
-            { key: 'seasons', label: 'Season', unit: 'SEASONS' },
-          ]}
-          dataByTab={{
-            atmospheres: data?.radar.atmospheres ?? [],
-            regions: data?.radar.regions ?? [],
-            seasons: data?.radar.seasons ?? [],
-          }}
-          accentHex="#34d399"
-          emptyHint="Quẹt Muốn đến ♥ hoặc Đã đi — Tabi Radar sẽ phác họa gu không gian & vùng đất Nhật Bản của bạn."
-          footSummary={`♥ ${data?.feedbackStats.wants ?? 0} BUCKET LIST · ✓ ${data?.feedbackStats.visited ?? 0} VISITED · ✕ ${data?.feedbackStats.passes ?? 0} SKIP`}
-        />
-        {spot && (
-          <div className="cf-panel" style={{ borderColor: 'rgba(52,211,153,.28)' }}>
+        {spot && mapUrls && (
+          <section className="cf-panel tabi-streetview-panel" aria-label="Bản đồ Street View địa điểm">
             <div className="cf-panel-head">
-              <span className="musubi-eyebrow" style={{ margin: 0, color: '#6ee7b7' }}>
-                VISUAL-TO-PLACE EXPLANATION
+              <div>
+                <h4>
+                  <Navigation size={15} strokeWidth={1.5} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+                  Street View &amp; Bản đồ thực địa
+                </h4>
+                <span className="mono muted" style={{ fontSize: 10 }}>
+                  {spot.nameJa} · {spot.coordinates.lat.toFixed(4)}°N, {spot.coordinates.lng.toFixed(4)}°E
+                </span>
+              </div>
+              <div className="oto-mode-tabs" role="tablist" aria-label="Chế độ xem bản đồ TabiMatch">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mapMode === 'streetview'}
+                  className={mapMode === 'streetview' ? 'active' : ''}
+                  onClick={() => setMapMode('streetview')}
+                >
+                  <Navigation size={11} strokeWidth={1.5} /> Street View
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mapMode === 'map'}
+                  className={mapMode === 'map' ? 'active' : ''}
+                  onClick={() => setMapMode('map')}
+                >
+                  <MapIcon size={11} strokeWidth={1.5} /> Bản đồ
+                </button>
+              </div>
+            </div>
+            <div className="tabi-map-frame">
+              <iframe
+                key={`${spot.id}-${mapMode}`}
+                src={mapMode === 'streetview' ? mapUrls.streetViewEmbedUrl : mapUrls.mapEmbedUrl}
+                title={`${spot.name} — ${mapMode === 'streetview' ? 'Google Street View' : 'Google Maps'}`}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+                allowFullScreen
+              />
+            </div>
+            <div className="play-trailer-foot">
+              <span className="mono muted" style={{ fontSize: 10 }}>
+                {mapMode === 'streetview' ? '360° STREET VIEW · XOAY TRỰC TIẾP TRONG KHUNG' : 'INTERACTIVE MAP · SEICHI JUNREI'}
               </span>
-              <span className="cf-method-pill" style={{ background: 'rgba(16,185,129,.18)', borderColor: 'rgba(52,211,153,.4)', color: '#d1fae5' }}>
-                Cultural Seichi Bridge
-              </span>
+              <a className="review-link" href={mapUrls.streetViewUrl} target="_blank" rel="noopener noreferrer">
+                Mở Street View toàn màn hình <ExternalLink size={11} strokeWidth={1.5} />
+              </a>
+            </div>
+          </section>
+        )}
+
+        {spot && (
+          <div className="cf-panel">
+            <div className="cf-panel-head">
+              <h4>Visual-to-Place Bridge</h4>
+              <span className="cf-method-label">Cultural Seichi Mapping</span>
             </div>
             <p className="cf-detailed-text">{spot.explanation}</p>
             <div className="yomi-tags">
@@ -991,6 +1772,22 @@ export function TabiMatchView({
             </div>
           </div>
         )}
+
+        <DomainSvgRadar
+          title="Tabi Radar"
+          tabs={[
+            { key: 'atmospheres', label: 'Atmosphere', unit: 'VIBES' },
+            { key: 'regions', label: 'Region', unit: 'REGIONS' },
+            { key: 'seasons', label: 'Season', unit: 'SEASONS' },
+          ]}
+          dataByTab={{
+            atmospheres: data?.radar.atmospheres ?? [],
+            regions: data?.radar.regions ?? [],
+            seasons: data?.radar.seasons ?? [],
+          }}
+          emptyHint="Quẹt Muốn đến hoặc Đã đi — Tabi Radar sẽ phác họa gu không gian & vùng đất Nhật Bản của bạn."
+          footSummary={`${data?.feedbackStats.wants ?? 0} BUCKET LIST · ${data?.feedbackStats.visited ?? 0} VISITED · ${data?.feedbackStats.passes ?? 0} SKIP`}
+        />
       </div>
     </div>
   );

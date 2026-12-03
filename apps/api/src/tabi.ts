@@ -413,6 +413,21 @@ async function resolveSpotImages(spots: SeedSpot[]): Promise<void> {
  );
 }
 
+export function buildTabiMapUrls(lat: number, lng: number, name: string, prefecture: string): {
+ mapsUrl: string;
+ streetViewUrl: string;
+ streetViewEmbedUrl: string;
+ mapEmbedUrl: string;
+} {
+ const coord = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+ return {
+  mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${prefecture} Japan`)}`,
+  streetViewUrl: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${coord}`,
+  streetViewEmbedUrl: `https://maps.google.com/maps?q=&layer=c&cbll=${coord}&cbp=11,0,0,0,0&output=svembed`,
+  mapEmbedUrl: `https://maps.google.com/maps?q=${coord}&z=16&output=embed`,
+ };
+}
+
 export async function buildTabiBridge(input: {
  topGenres: string[];
  topThemes: string[];
@@ -471,28 +486,31 @@ export async function buildTabiBridge(input: {
 
  await resolveSpotImages(scored.map(x => x.spot));
 
- const allSpots: TabiSpot[] = scored.map(({ spot, matchScore, matchedSignals, explanation }) => ({
-  id: spot.id,
-  name: spot.name,
-  nameJa: spot.nameJa,
-  prefecture: spot.prefecture,
-  region: spot.region,
-  bestSeason: spot.bestSeason,
-  atmosphere: spot.atmosphere,
-  culturalTags: spot.culturalTags,
-  visualAffinities: spot.visualAffinities,
-  animeParallels: spot.animeParallels,
-  sceneConnection: spot.sceneConnection,
-  imageUrl: tabiImageCache.get(spot.id) ?? spot.fallbackImageUrl ?? null,
-  hook: spot.hook,
-  culturalStory: spot.culturalStory,
-  travelTip: spot.travelTip,
-  mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${spot.name} ${spot.prefecture} Japan`)}`,
-  coordinates: spot.coordinates,
-  matchScore,
-  matchedSignals,
-  explanation,
- }));
+ const allSpots: TabiSpot[] = scored.map(({ spot, matchScore, matchedSignals, explanation }) => {
+  const mapLinks = buildTabiMapUrls(spot.coordinates.lat, spot.coordinates.lng, spot.name, spot.prefecture);
+  return {
+   id: spot.id,
+   name: spot.name,
+   nameJa: spot.nameJa,
+   prefecture: spot.prefecture,
+   region: spot.region,
+   bestSeason: spot.bestSeason,
+   atmosphere: spot.atmosphere,
+   culturalTags: spot.culturalTags,
+   visualAffinities: spot.visualAffinities,
+   animeParallels: spot.animeParallels,
+   sceneConnection: spot.sceneConnection,
+   imageUrl: tabiImageCache.get(spot.id) ?? spot.fallbackImageUrl ?? null,
+   hook: spot.hook,
+   culturalStory: spot.culturalStory,
+   travelTip: spot.travelTip,
+   ...mapLinks,
+   coordinates: spot.coordinates,
+   matchScore,
+   matchedSignals,
+   explanation,
+  };
+ });
 
  const deck = allSpots.filter(s => !latest.has(s.id));
  const toAxes = (m: Map<string, number>, c: Map<string, number>, limit: number): YomiRadarAxis[] =>

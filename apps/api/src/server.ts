@@ -16,8 +16,8 @@ import { fetchFranchiseRelations, isPrerequisiteRelation, missingPrequels, type 
 import { loadVisualEmbeddingsFromDisk } from './visualEmbeddings.js';
 import { buildCatalogOptions, queryCatalog } from './catalog.js';
 import { buildYomiBridge, extractAnimeTasteDna } from './musubi.js';
-import { buildOtoBridge, type DomainFeedbackRow } from './oto.js';
-import { buildPlayBridge } from './play.js';
+import { buildOtoBridge, fetchOtoTrackLyrics, type DomainFeedbackRow } from './oto.js';
+import { buildPlayBridge, resolvePlayTrailer } from './play.js';
 import { buildTabiBridge } from './tabi.js';
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL, max:10});
 const app=Fastify({logger:true,bodyLimit:1024*128});
@@ -176,6 +176,21 @@ const getWatchedSet=async(profileId:string,h:Awaited<ReturnType<typeof history>>
  for(const x of external.rows)watched.add(Number(x.mal_id));
  return watched;
 };
+const warmingFranchiseIds=new Set<number>();
+function warmFranchiseRelationsInBackground(ids:number[]){
+ const todo=ids.filter(id=>!localRelations.has(id)&&!warmingFranchiseIds.has(id)).slice(0,24);
+ if(!todo.length)return;
+ for(const id of todo)warmingFranchiseIds.add(id);
+ void (async()=>{
+  try{
+   const graph=await fetchFranchiseRelations(db,todo);
+   for(const [id,items] of graph.relations)localRelations.set(id,items);
+  }catch{}finally{
+   for(const id of todo)warmingFranchiseIds.delete(id);
+  }
+ })();
+}
+
 app.get('/api/recommendations',async(req,reply)=>{
  const parsed=recomQuery.safeParse(req.query);if(!parsed.success)return reply.code(400).send({error:'Invalid recommendation options'});
  const p=getProfile(req),h=await history(p.id);const wanted=parsed.data.size;
@@ -183,8 +198,8 @@ app.get('/api/recommendations',async(req,reply)=>{
  const recentActions=h.filter(x=>x.source!=='onboarding').slice(-3).map(x=>x.action);const pivot=recentActions.length===3&&(recentActions.every(x=>x==='pass')||recentActions.every(x=>x==='watched'));
  const cooldown=await db.query('SELECT anime_id,eligible_after FROM reentry_queue WHERE profile_id=$1',[p.id]);
  const blocked=cooldown.rows.filter(x=>h.length<Number(x.eligible_after)).map(x=>Number(x.anime_id));
- const candidates=engine.recommend(p,h,{...parsed.data,pivot,lambda:pivot?0.57:parsed.data.lambda,exclude:blocked,size:Math.max(wanted*8,64),guard:true,watchedIds:[...watched],seed:p.id,visualWeight:p.mode==='eyecandy'?.78:p.mode==='content'?.16:.33,lapsed:p.mode==='lapsed',nsfwEnabled:Boolean(p.nsfwEnabled)}).filter(x=>x.anime.score!==null&&Number.isFinite(x.anime.score)&& (p.lengthPreference!=='one'||(x.anime.episodes===1&&/movie/i.test(x.anime.type))));
- // Merge local verified AniList relations first; only query live AniList for uncached IDs.
+ const candidates=engine.recommend(p,h,{...parsed.data,pivot,lambda:pivot?0.57:parsed.data.lambda,exclude:blocked,size:Math.max(wanted*4,48),guard:true,watchedIds:[...watched],seed:p.id,visualWeight:p.mode==='eyecandy'?.78:p.mode==='content'?.16:.33,lapsed:p.mode==='lapsed',nsfwEnabled:Boolean(p.nsfwEnabled)}).filter(x=>x.anime.score!==null&&Number.isFinite(x.anime.score)&& (p.lengthPreference!=='one'||(x.anime.episodes===1&&/movie/i.test(x.anime.type))));
+ // Use cached localRelations immediately on the hot swipe path (<15ms); warm uncached IDs asynchronously.
  const relations=new Map<number,Relation[]>(),verified=new Set<number>();
  const uncachedIds:number[]=[];
  for(const c of candidates){
@@ -192,18 +207,12 @@ app.get('/api/recommendations',async(req,reply)=>{
   if(local){relations.set(c.anime.id,local);verified.add(c.anime.id);}
   else uncachedIds.push(c.anime.id);
  }
- let warning:string|null=null;
- if(uncachedIds.length){
-  const graph=await fetchFranchiseRelations(db,uncachedIds);
-  for(const [id,items] of graph.relations){relations.set(id,items);localRelations.set(id,items);}
-  for(const id of graph.verified)verified.add(id);
-  warning=graph.warning;
- }
+ if(uncachedIds.length)warmFranchiseRelationsInBackground(uncachedIds);
  const visited=new Set(candidates.map(x=>x.anime.id));
  let frontier=[...relations.values()].flat().filter(r=>isPrerequisiteRelation(r.relationType)&&r.idMal&&engine.byId.has(r.idMal)).map(r=>r.idMal!);
+ const uncachedAncestors:number[]=[];
  for(let depth=0;depth<6&&frontier.length;depth++){
   const pending=[...new Set(frontier)].filter(id=>!visited.has(id));if(!pending.length)break;
-  const needLive:number[]=[];
   const nextFrontier:number[]=[];
   for(const id of pending){
    visited.add(id);
@@ -211,25 +220,18 @@ app.get('/api/recommendations',async(req,reply)=>{
    if(local){
     relations.set(id,local);verified.add(id);
     for(const r of local)if(isPrerequisiteRelation(r.relationType)&&r.idMal&&engine.byId.has(r.idMal))nextFrontier.push(r.idMal);
-   }else needLive.push(id);
-  }
-  if(needLive.length){
-   const fetched=await fetchFranchiseRelations(db,needLive);
-   for(const [id,items] of fetched.relations){
-    relations.set(id,items);localRelations.set(id,items);
-    for(const r of items)if(isPrerequisiteRelation(r.relationType)&&r.idMal&&engine.byId.has(r.idMal))nextFrontier.push(r.idMal);
-   }
-   for(const id of fetched.verified)verified.add(id);
-   if(fetched.warning)warning=warning??fetched.warning;
+   }else uncachedAncestors.push(id);
   }
   frontier=nextFrontier;
  }
+ if(uncachedAncestors.length)warmFranchiseRelationsInBackground(uncachedAncestors);
+ const warning:string|null=null;
  const locked:Array<{animeId:number;title:string;prequels:Relation[]}> = [];
  const eligible=candidates.filter(x=>{
   const missing=new Map<number|string,Relation>();
   const put=(r:Relation)=>missing.set(r.idMal??`unknown:${r.title}`,r);
   // Always apply dataset roots even if AniList responds with an empty list.
-  for(const r of datasetMissing(x.anime,catalog,watched,titleIndex))put(r);
+  for(const r of datasetMissing(x.anime,catalog,watched,titleIndex,engine.byId))put(r);
   const stack=[x.anime.id],seenIds=new Set<number>();let ancestryUnknown=false;
   while(stack.length){
    const current=stack.pop()!;if(seenIds.has(current))continue;seenIds.add(current);
@@ -249,8 +251,8 @@ app.get('/api/recommendations',async(req,reply)=>{
   return true;
  });
  const result=eligible.slice(0,wanted);
- await db.query('INSERT INTO recommendation_events (profile_id,anime_ids) VALUES ($1,$2)',[p.id,result.map(x=>x.anime.id)]);
- return {items:result,pivot:{active:pivot,reason:pivot?'3 lần liên tiếp Pass hoặc Watched — khám phá mở rộng và Hidden Gems':null},totalHistory:h.length,franchise:{status:warning?'partial':'verified',warning,verified:verified.size,candidates:candidates.length,locked}};
+ void db.query('INSERT INTO recommendation_events (profile_id,anime_ids) VALUES ($1,$2)',[p.id,result.map(x=>x.anime.id)]).catch(()=>{});
+ return {items:result,pivot:{active:pivot,reason:pivot?'3 lần liên tiếp Pass hoặc Watched — khám phá mở rộng và Hidden Gems':null},totalHistory:h.length,franchise:{status:uncachedIds.length?'partial':'verified',warning,verified:verified.size,candidates:candidates.length,locked}};
 });
 // Mark a prerequisite as watched even when MAL ID does not exist in our local catalog.
 app.post('/api/franchise/external-watched',async(req,reply)=>{
@@ -423,11 +425,27 @@ app.get('/api/musubi/oto',async(req)=>{
  const feedback=await loadDomainFeedback(p.id,'oto');
  return buildOtoBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,feedback});
 });
+app.get('/api/musubi/oto/:id/lyrics',async(req,reply)=>{
+ const id=String((req.params as any)?.id||'').trim();
+ if(!id||id.length>120)return reply.code(400).send({error:'Invalid track id'});
+ const result=await fetchOtoTrackLyrics(id);
+ if(!result)return reply.code(404).send({error:'Track not found'});
+ return result;
+});
 app.get('/api/musubi/play',async(req)=>{
  const p=getProfile(req),h=await history(p.id);
  const dna=extractAnimeTasteDna(p,h,engine.byId);
  const feedback=await loadDomainFeedback(p.id,'play');
  return buildPlayBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,nsfwEnabled:Boolean(p.nsfwEnabled),feedback});
+});
+app.get('/api/musubi/play/trailer',async(req,reply)=>{
+ const q=z.object({
+  id:z.string().trim().min(1).max(60),
+  title:z.string().trim().min(1).max(200),
+  year:z.coerce.number().int().min(1970).max(2035).optional(),
+ }).safeParse(req.query);
+ if(!q.success)return reply.code(400).send({error:'Invalid trailer query'});
+ return resolvePlayTrailer(q.data.id,q.data.title,q.data.year??null);
 });
 app.get('/api/musubi/tabi',async(req)=>{
  const p=getProfile(req),h=await history(p.id);

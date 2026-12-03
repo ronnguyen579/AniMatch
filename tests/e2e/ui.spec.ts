@@ -12,6 +12,7 @@ const MOCK_OPTIONS = {
   tagCounts: { Action: 2410, Fantasy: 1850, Mecha: 691, Isekai: 248, Cyberpunk: 110, Psychological: 270, School: 1125 },
   nsfwTagCounts: { Action: 2430, Fantasy: 1917, Hentai: 998, Succubus: 48, MILF: 104, Mecha: 692, Isekai: 248 },
   demographics: ['Josei', 'Kids', 'Seinen', 'Shoujo', 'Shounen'],
+  demographicCounts: { Shounen: 1920, Seinen: 1140, Shoujo: 640, Kids: 420, Josei: 185 },
   types: ['Movie', 'TV'],
   nsfwTypes: ['Movie', 'ONA', 'OVA', 'Special', 'TV'],
   years: { min: 1970, max: 2026 },
@@ -250,6 +251,8 @@ async function installMockApi(page: Page) {
               visualAffinities: ['style_retro_cel'],
               animeDNAHints: ['Romance'],
               culturalStory: 'Biểu tượng City Pop Tokyo thập niên 80.',
+              songMeaning: 'Đằng sau nhịp disco hào nhoáng là nỗi cô đơn sau tổn thương tình yêu.',
+              isInstrumental: false,
               previewUrl: null,
               artworkUrl: '',
               youtubeId: 'T_lC2O1oIew',
@@ -263,6 +266,17 @@ async function installMockApi(page: Page) {
           ],
           allTracks: [],
           saved: [],
+        },
+      });
+    }
+    if (/^\/api\/musubi\/oto\/[^/]+\/lyrics$/.test(path)) {
+      return route.fulfill({
+        json: {
+          id: 'oto-plastic-love',
+          isInstrumental: false,
+          lyrics: 'Totsuzen no kiss ya atsui manazashi de\nKoi no puroguramu wo kuruwasete',
+          lyricsSource: 'LRCLIB',
+          songMeaning: 'Đằng sau nhịp disco hào nhoáng là nỗi cô đơn sau tổn thương tình yêu.',
         },
       });
     }
@@ -291,6 +305,9 @@ async function installMockApi(page: Page) {
                 { url: 'https://t.vndb.org/sf/31/251231.jpg', thumbnail: 'https://t.vndb.org/sf.t/31/251231.jpg' },
               ],
               vndbUrl: 'https://vndb.org/v2002',
+              trailerYoutubeId: 'uMeR2W19wT0',
+              trailerEmbedUrl: 'https://www.youtube-nocookie.com/embed/uMeR2W19wT0?rel=0',
+              trailerSearchUrl: 'https://www.youtube.com/results?search_query=Steins+Gate+visual+novel+trailer',
               matchScore: 95,
               matchedTags: ['Sci-Fi'],
               explanation: 'Cross-Domain VN Bridge từ AniMatch.',
@@ -298,6 +315,18 @@ async function installMockApi(page: Page) {
           ],
           allItems: [],
           saved: [],
+        },
+      });
+    }
+    if (path === '/api/musubi/play/trailer') {
+      return route.fulfill({
+        json: {
+          id: 'v2002',
+          title: 'Steins;Gate',
+          trailerYoutubeId: 'uMeR2W19wT0',
+          trailerEmbedUrl: 'https://www.youtube-nocookie.com/embed/uMeR2W19wT0?rel=0',
+          trailerSearchUrl: 'https://www.youtube.com/results?search_query=Steins+Gate+visual+novel+trailer',
+          source: 'cache',
         },
       });
     }
@@ -503,7 +532,7 @@ test('Onboarding -> Swipe Dock + Visual Radar + Detail Modal + Discover Filters 
   await page.getByRole('button', { name: /Reset/i }).click();
   await expect(page.getByText('2 RESULTS')).toBeVisible();
 
-  // 4. NSFW toggle reveals Hentai + 18+ Hot Themes in Discover, and Hentai detail hides YouTube Trailer
+  // 4. NSFW toggle shows 18+ warning confirm dialog and reveals Hentai + 18+ Hot Themes
   await page.getByRole('button', { name: /18\+ NSFW OFF/i }).click();
   await expect(page.getByRole('button', { name: /18\+ NSFW ON/i })).toBeVisible();
   await expect(page.getByText('3 RESULTS')).toBeVisible();
@@ -514,6 +543,24 @@ test('Onboarding -> Swipe Dock + Visual Radar + Detail Modal + Discover Filters 
   await expect(hentaiDialog.getByText('YOUTUBE TRAILER')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(hentaiDialog).toBeHidden();
+
+  // 4b. Preferences sorting + Vietnamese hover tooltip on Genres & Themes
+  await page.getByRole('button', { name: 'Preferences' }).click();
+  await page.locator('.genre-card', { hasText: /^Isekai/ }).hover();
+  const viTooltip = page.getByRole('tooltip');
+  await expect(viTooltip).toBeVisible();
+  await expect(viTooltip).toContainText(/Dị giới/i);
+  const demoGroup = page.getByRole('group', { name: 'Sắp xếp Demographics' });
+  await demoGroup.getByRole('button', { name: 'A → Z' }).click();
+  const demoChipsAZ = await page.locator('.pref-section-card').first().locator('.chipset .chip').allTextContents();
+  expect(demoChipsAZ[0]).toContain('Josei');
+  await demoGroup.getByRole('button', { name: 'Z → A' }).click();
+  const demoChipsZA = await page.locator('.pref-section-card').first().locator('.chipset .chip').allTextContents();
+  expect(demoChipsZA[0]).toContain('Shounen');
+  await demoGroup.getByRole('button', { name: 'Số lượng' }).click();
+  const demoChipsCount = await page.locator('.pref-section-card').first().locator('.chipset .chip').allTextContents();
+  expect(demoChipsCount[0]).toContain('Shounen');
+  await page.getByRole('button', { name: 'Discover' }).click();
 
   // 5. Stealth Musubi Content Lock: hidden until 5 clicks on the A✦ logo (desktop sidebar visible)
   await expect(page.getByRole('region', { name: 'Hệ sinh thái Musubi' })).toBeHidden();
@@ -549,13 +596,31 @@ test('Onboarding -> Swipe Dock + Visual Radar + Detail Modal + Discover Filters 
     await expect(yomiModal.getByText('VIZ Media').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(yomiModal).toBeHidden();
-    // Switch across unlocked OtoMatch, PlayMatch, TabiMatch
+    // Switch across unlocked OtoMatch (Lyrics & Meaning), PlayMatch (Game Trailer in Info), TabiMatch (Street View)
     await portal.getByRole('button', { name: /OtoMatch/i }).click();
     await expect(portal.getByRole('heading', { name: 'Plastic Love' })).toBeVisible();
+    await expect(portal.getByText(/Đằng sau nhịp disco hào nhoáng/i)).toBeVisible();
+    await portal.getByRole('tab', { name: /Lyrics/i }).click();
+    await expect(portal.getByText(/Totsuzen no kiss/i)).toBeVisible();
+
     await portal.getByRole('button', { name: /PlayMatch/i }).click();
     await expect(portal.getByRole('heading', { name: 'Steins;Gate' })).toBeVisible();
+    await expect(portal.getByText('Game Trailer & Info')).toBeVisible();
+    await expect(portal.locator('iframe[title*="Steins;Gate"]')).toBeVisible();
+    await portal.getByRole('button', { name: /Info & Trailer/i }).click();
+    const playModal = page.getByRole('dialog', { name: /Thông tin Visual Novel Steins;Gate/i });
+    await expect(playModal).toBeVisible();
+    await expect(playModal.getByText('Game Trailer & Opening')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(playModal).toBeHidden();
+
     await portal.getByRole('button', { name: /TabiMatch/i }).click();
     await expect(portal.getByRole('heading', { name: /Shinjuku Omoide Yokocho/i })).toBeVisible();
+    await expect(portal.getByText('Street View & Bản đồ thực địa')).toBeVisible();
+    await expect(portal.locator('iframe[title*="Google Street View"]')).toBeVisible();
+    await portal.getByRole('tab', { name: /Bản đồ/i }).click();
+    await expect(portal.locator('iframe[title*="Google Maps"]')).toBeVisible();
+
     await portal.getByRole('button', { name: /YomiMatch/i }).click();
     await portal.getByRole('tab', { name: /Catalog/i }).click();
     await expect(portal.getByText('86--EIGHTY-SIX')).toBeVisible();

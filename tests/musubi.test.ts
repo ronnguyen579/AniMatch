@@ -11,9 +11,10 @@ import {
   scoreYomiCandidate,
 } from '../apps/api/src/musubi.ts';
 import { extractOfficialReadingLinks } from '../apps/api/src/readingLinks.ts';
-import { buildOtoBridge, mapAnimeDnaToMusicVibe } from '../apps/api/src/oto.ts';
-import { buildTabiBridge } from '../apps/api/src/tabi.ts';
-import { buildPlayBridge } from '../apps/api/src/play.ts';
+import { buildOtoBridge, fetchOtoTrackLyrics, mapAnimeDnaToMusicVibe } from '../apps/api/src/oto.ts';
+import { buildTabiBridge, buildTabiMapUrls } from '../apps/api/src/tabi.ts';
+import { buildPlayBridge, buildPlayTrailerSearchUrl, resolvePlayTrailer } from '../apps/api/src/play.ts';
+import { getGenreExplanationVi } from '../apps/web/src/lib/genreGlossaryVi.ts';
 
 const mkAnime = (overrides: Partial<Anime> & { id: number; title: string }): Anime => ({
   titleEnglish: overrides.title,
@@ -415,9 +416,74 @@ test('PlayMatch queries VNDB API and falls back cleanly offline when unreachable
     const sg = res.allItems.find(v => v.id === 'v2002');
     assert.ok(sg);
     assert.ok(Array.isArray(sg.screenshots) && sg.screenshots.length >= 2);
+    assert.ok(sg.trailerSearchUrl?.includes('youtube.com/results'));
     assert.ok(!res.deck.some(v => v.id === 'v2002'));
     assert.ok(res.radar.genres.some(g => g.name === 'Sci-Fi'));
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('OtoMatch provides Vietnamese song meanings, instrumental detection, and single-attempt lyrics lookup', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('lrclib.net')) {
+      return {
+        ok: true,
+        json: async () => [{ plainLyrics: 'Totsuzen no kiss ya atsui manazashi de\nKoi no puroguramu wo kuruwasete' }],
+      } as Response;
+    }
+    return { ok: false, json: async () => ({}) } as Response;
+  };
+  try {
+    const inst = await fetchOtoTrackLyrics('oto-arurian-dance');
+    assert.ok(inst);
+    assert.equal(inst.isInstrumental, true);
+    assert.equal(inst.lyrics, null);
+    assert.ok(inst.songMeaning && inst.songMeaning.length > 20);
+
+    const vocal = await fetchOtoTrackLyrics('oto-plastic-love');
+    assert.ok(vocal);
+    assert.equal(vocal.isInstrumental, false);
+    assert.equal(vocal.lyricsSource, 'LRCLIB');
+    assert.match(vocal.lyrics ?? '', /Totsuzen no kiss/);
+    assert.ok(vocal.songMeaning && vocal.songMeaning.includes('tình yêu'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PlayMatch trailer resolver extracts YouTube embed URL and TabiMatch builds Street View + Map embed URLs', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    ({
+      ok: true,
+      text: async () => '<html>"videoId":"dQw4w9WgXcQ"</html>',
+    }) as Response;
+  try {
+    const trailer = await resolvePlayTrailer('v-test-trailer', 'Steins;Gate', 2009);
+    assert.equal(trailer.trailerYoutubeId, 'dQw4w9WgXcQ');
+    assert.equal(trailer.trailerEmbedUrl, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0');
+    assert.equal(trailer.trailerSearchUrl, buildPlayTrailerSearchUrl('Steins;Gate'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const urls = buildTabiMapUrls(35.6852, 139.7224, 'Đền Suga', 'Tokyo');
+  assert.match(urls.streetViewUrl, /map_action=pano&viewpoint=35\.685200,139\.722400/);
+  assert.match(urls.streetViewEmbedUrl, /layer=c&cbll=35\.685200,139\.722400.*output=svembed/);
+  assert.match(urls.mapEmbedUrl, /q=35\.685200,139\.722400.*output=embed/);
+});
+
+test('Vietnamese genre glossary returns localized descriptions for core genres, sub-genres, demographics, and unknown tags', () => {
+  const isekai = getGenreExplanationVi('Isekai');
+  assert.match(isekai.titleVi, /Dị giới/i);
+  assert.ok(isekai.description.length > 20);
+
+  const seinen = getGenreExplanationVi('Seinen');
+  assert.match(seinen.titleVi, /trưởng thành/i);
+
+  const fallback = getGenreExplanationVi('Custom Rare Tag');
+  assert.equal(fallback.titleVi, 'Custom Rare Tag');
+  assert.match(fallback.description, /Custom Rare Tag/);
 });

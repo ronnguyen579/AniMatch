@@ -12,6 +12,7 @@ export interface CatalogOptions {
  tagCounts: Record<string, number>;
  nsfwTagCounts: Record<string, number>;
  demographics: string[];
+ demographicCounts: Record<string, number>;
  types: string[];
  nsfwTypes: string[];
  years: { min: number; max: number };
@@ -63,7 +64,9 @@ export function buildCatalogOptions(catalog: Anime[]): CatalogOptions {
  const nsfwOnlyThemes = nsfwThemeRanked.map(([t]) => t).filter(t => !sfwThemeSet.has(t)).sort((a, b) => a.localeCompare(b));
  const popularNsfwThemes = nsfwThemeRanked.slice(0, 32).map(([t]) => t);
 
- const demographics = [...new Set(sfwCatalog.flatMap(a => a.demographics.filter(d => d && !isNsfwTag(d))))].sort();
+ const demographicsRanked = rankByFrequency(sfwCatalog, a => a.demographics.filter(d => d && !isNsfwTag(d)));
+ const demographics = demographicsRanked.map(([d]) => d).sort((a, b) => a.localeCompare(b));
+ const demographicCounts = Object.fromEntries(demographicsRanked);
  const sfwTypes = [...new Set(sfwCatalog.map(a => normalizeAnimeType(a.type)).filter(Boolean))].sort();
  const nsfwTypes = [...new Set(catalog.map(a => normalizeAnimeType(a.type)).filter(Boolean))].sort();
 
@@ -101,6 +104,7 @@ export function buildCatalogOptions(catalog: Anime[]): CatalogOptions {
   tagCounts: sfwTagCounts,
   nsfwTagCounts: allTagCounts,
   demographics,
+  demographicCounts,
   types: sfwTypes,
   nsfwTypes,
   years: { min: minYear, max: maxYear },

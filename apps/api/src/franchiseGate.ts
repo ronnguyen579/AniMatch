@@ -66,8 +66,8 @@ export function sequelHint(a:Anime):boolean{
 }
 
 /** Collect all dataset-level prerequisites (transitively walking prereqId/entryId chains + title roots). */
-export function datasetMissing(a:Anime,catalog:Anime[],watched:Set<number>,titleIndex?:Map<string,Anime[]>):Relation[]{
- const byId=new Map<number,Anime>(catalog.map(x=>[x.id,x]));
+export function datasetMissing(a:Anime,catalog:Anime[],watched:Set<number>,titleIndex?:Map<string,Anime[]>,byIdMap?:Map<number,Anime>):Relation[]{
+ const byId=byIdMap??new Map<number,Anime>(catalog.map(x=>[x.id,x]));
  const prereqIds=new Set<number>();
  const queue:Anime[]=[a];
  const seen=new Set<number>([a.id]);

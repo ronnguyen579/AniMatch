@@ -1,8 +1,98 @@
 import type { PlayAction, PlayBridgeResponse, PlayVnItem, YomiRadarAxis } from '@animatch/shared';
 import type { DomainFeedbackRow } from './oto.js';
 import { extractPremiseHook } from './musubi.js';
+import { searchYouTubeFirst } from './youtube.js';
 
 const VNDB_ENDPOINT = 'https://api.vndb.org/kana/vn';
+const playTrailerCache = new Map<string, string | null>();
+
+export function buildPlayTrailerSearchUrl(title: string): string {
+ return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${title} visual novel official trailer OP`)}`;
+}
+
+export interface PlayTrailerResult {
+ id: string;
+ title: string;
+ trailerYoutubeId: string | null;
+ trailerEmbedUrl: string | null;
+ trailerSearchUrl: string;
+ source: 'youtube-api' | 'youtube-search' | 'cache' | 'unavailable';
+}
+
+/** Resolve official Visual Novel trailer / OP video on YouTube (single attempt, cached, zero retries). */
+export async function resolvePlayTrailer(id: string, title: string, year: number | null = null): Promise<PlayTrailerResult> {
+ const trailerSearchUrl = buildPlayTrailerSearchUrl(title);
+ const cacheKey = id || title.toLowerCase();
+ if (playTrailerCache.has(cacheKey)) {
+  const cachedId = playTrailerCache.get(cacheKey) ?? null;
+  return {
+   id,
+   title,
+   trailerYoutubeId: cachedId,
+   trailerEmbedUrl: cachedId ? `https://www.youtube-nocookie.com/embed/${cachedId}?rel=0` : null,
+   trailerSearchUrl,
+   source: cachedId ? 'cache' : 'unavailable',
+  };
+ }
+
+ // 1. Prefer official YouTube Data API v3 when YOUTUBE_API_KEY is configured
+ try {
+  const apiHit = await searchYouTubeFirst(`${title} visual novel`, year);
+  if (apiHit?.id) {
+   playTrailerCache.set(cacheKey, apiHit.id);
+   return {
+    id,
+    title,
+    trailerYoutubeId: apiHit.id,
+    trailerEmbedUrl: `https://www.youtube-nocookie.com/embed/${apiHit.id}?rel=0`,
+    trailerSearchUrl,
+    source: 'youtube-api',
+   };
+  }
+ } catch {
+  // Single attempt; fall through cleanly
+ }
+
+ // 2. Fallback: lightweight single YouTube search lookup (same proven strategy as OtoMatch)
+ const ctrl = new AbortController();
+ const timer = setTimeout(() => ctrl.abort(), 3000);
+ try {
+  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${title} visual novel trailer opening`)}`;
+  const res = await fetch(url, {
+   signal: ctrl.signal,
+   headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+  });
+  if (res.ok) {
+   const html = await res.text();
+   const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+   if (match?.[1]) {
+    playTrailerCache.set(cacheKey, match[1]);
+    return {
+     id,
+     title,
+     trailerYoutubeId: match[1],
+     trailerEmbedUrl: `https://www.youtube-nocookie.com/embed/${match[1]}?rel=0`,
+     trailerSearchUrl,
+     source: 'youtube-search',
+    };
+   }
+  }
+ } catch {
+  // Non-fatal: UI shows clean YouTube search fallback
+ } finally {
+  clearTimeout(timer);
+ }
+
+ playTrailerCache.set(cacheKey, null);
+ return {
+  id,
+  title,
+  trailerYoutubeId: null,
+  trailerEmbedUrl: null,
+  trailerSearchUrl,
+  source: 'unavailable',
+ };
+}
 
 const LENGTH_LABELS: Record<number, string> = {
  1: 'Very short (<2h)',
@@ -213,7 +303,16 @@ export async function buildPlayBridge(input: {
   const explanation = matchedTags.length
    ? `Cross-Domain VN Bridge: khớp gu ${matchedTags.slice(0, 3).join(' · ')} từ AniMatch (★ ${item.score?.toFixed(2) ?? 'N/A'}/10).`
    : `Visual Novel tiêu biểu trên VNDB (${item.lengthLabel}, ★ ${item.score?.toFixed(2) ?? 'N/A'}/10).`;
-  return { ...item, matchScore, matchedTags, explanation };
+  const cachedTrailerId = playTrailerCache.get(item.id) ?? null;
+  return {
+   ...item,
+   trailerYoutubeId: cachedTrailerId,
+   trailerEmbedUrl: cachedTrailerId ? `https://www.youtube-nocookie.com/embed/${cachedTrailerId}?rel=0` : null,
+   trailerSearchUrl: buildPlayTrailerSearchUrl(item.title),
+   matchScore,
+   matchedTags,
+   explanation,
+  };
  }).sort((a, b) => b.matchScore - a.matchScore || (b.score ?? 0) - (a.score ?? 0));
 
  const deck = allItems.filter(x => !latest.has(x.id));
