@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Anime, Profile } from '../packages/shared/src/index.ts';
+import {
+  bpmCompatibility,
+  camelotCompatibility,
+  computeMusicalCuePoints,
+  findSmartSkipTarget,
+  pickOrbitSatellites,
+  scorePlayInteractive,
+  type Anime,
+  type Profile,
+} from '../packages/shared/src/index.ts';
 import {
   buildOfflineYomiFallback,
   buildYomiAdaptationState,
@@ -11,9 +20,9 @@ import {
   scoreYomiCandidate,
 } from '../apps/api/src/musubi.ts';
 import { extractOfficialReadingLinks } from '../apps/api/src/readingLinks.ts';
-import { buildOtoBridge, fetchOtoTrackLyrics, mapAnimeDnaToMusicVibe } from '../apps/api/src/oto.ts';
+import { buildOtoBridge, discoverItunesJpTracks, fetchOtoTrackLyrics, fetchOtoTrackPreview, isAllowedOtoAudioUrl, mapAnimeDnaToMusicVibe } from '../apps/api/src/oto.ts';
 import { buildTabiBridge, buildTabiMapUrls } from '../apps/api/src/tabi.ts';
-import { buildPlayBridge, buildPlayTrailerSearchUrl, resolvePlayTrailer } from '../apps/api/src/play.ts';
+import { buildPlayBridge, buildPlayTrailerSearchUrl, fetchPlayVnDetail, getPlayItemReviews, parseSteamRequirementsHtml, parseVndbReviewsHtml, resolvePlayTrailer } from '../apps/api/src/play.ts';
 import { getGenreExplanationVi } from '../apps/web/src/lib/genreGlossaryVi.ts';
 
 const mkAnime = (overrides: Partial<Anime> & { id: number; title: string }): Anime => ({
@@ -400,7 +409,7 @@ test('TabiMatch bridges Anime visual/atmosphere DNA to Japanese cultural spots a
   }
 });
 
-test('PlayMatch queries VNDB API and falls back cleanly offline when unreachable', async () => {
+test('PlayMatch refuses fabricated data when DB is empty and VNDB is unreachable', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {
     throw new Error('network down');
@@ -412,12 +421,10 @@ test('PlayMatch queries VNDB API and falls back cleanly offline when unreachable
       topVisual: [],
       feedback: [{ itemId: 'v2002', action: 'want', title: 'Steins;Gate', tags: ['Sci-Fi'], meta: { lengthLabel: 'Long (30–50h)' } }],
     });
-    assert.equal(res.source, 'offline-fallback');
-    const sg = res.allItems.find(v => v.id === 'v2002');
-    assert.ok(sg);
-    assert.ok(Array.isArray(sg.screenshots) && sg.screenshots.length >= 2);
-    assert.ok(sg.trailerSearchUrl?.includes('youtube.com/results'));
-    assert.ok(!res.deck.some(v => v.id === 'v2002'));
+    assert.equal(res.source, 'empty');
+    assert.equal(res.allItems.length, 0);
+    assert.equal(res.collections.length, 0);
+    assert.ok(res.warning && res.warning.includes('VNDB'));
     assert.ok(res.radar.genres.some(g => g.name === 'Sci-Fi'));
   } finally {
     globalThis.fetch = originalFetch;
@@ -486,4 +493,407 @@ test('Vietnamese genre glossary returns localized descriptions for core genres, 
   const fallback = getGenreExplanationVi('Custom Rare Tag');
   assert.equal(fallback.titleVi, 'Custom Rare Tag');
   assert.match(fallback.description, /Custom Rare Tag/);
+});
+
+test('PlayMatch interactive sliders adjust Niche vs Popular ranking and real community collections cross-recommend VNs (zero fake shelves)', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    ({
+      ok: true,
+      json: async () => ({
+        results: [
+          {
+            id: 'v2002',
+            title: 'Steins;Gate',
+            alttitle: 'STEINS;GATE',
+            released: '2009-10-15',
+            rating: 90,
+            votecount: 15800,
+            length: 4,
+            platforms: ['win', 'swi'],
+            olang: 'ja',
+            languages: ['ja', 'en', 'vi'],
+            developers: [{ name: '5pb.' }],
+            description: 'Lab members accidentally invent a time machine.',
+            image: { url: 'https://example.com/sg-cover.jpg', sexual: 0 },
+            screenshots: [{ url: 'https://example.com/sg-cg1.jpg', thumbnail: 'https://example.com/sg-cg1t.jpg', sexual: 0, violence: 0 }],
+            tags: [{ name: 'Science Fiction', category: 'cont', rating: 3 }, { name: 'Time Travel', category: 'cont', rating: 3 }],
+          },
+          {
+            id: 'v751',
+            title: 'Saya no Uta',
+            released: '2003-12-26',
+            rating: 83,
+            votecount: 12100,
+            length: 2,
+            platforms: ['win'],
+            olang: 'ja',
+            languages: ['ja', 'en'],
+            developers: [{ name: 'Nitroplus' }],
+            description: 'A haunting psychological horror tale.',
+            image: { url: 'https://example.com/saya.jpg', sexual: 0 },
+            screenshots: [{ url: 'https://example.com/saya-cg.jpg', thumbnail: 'https://example.com/saya-cgt.jpg', sexual: 0, violence: 0 }],
+            tags: [{ name: 'Horror', category: 'cont', rating: 3 }, { name: 'Psychological', category: 'cont', rating: 3 }, { name: 'Denpa', category: 'cont', rating: 2.6 }],
+          },
+          {
+            id: 'v29661',
+            title: 'Milk inside a bag of milk',
+            released: '2020-08-26',
+            rating: 76,
+            votecount: 95,
+            length: 1,
+            platforms: ['win'],
+            olang: 'ru',
+            languages: ['en', 'ru'],
+            developers: [{ name: 'Nikita Kryukov' }],
+            description: 'A short surreal psychological indie vignette.',
+            image: { url: 'https://example.com/milk.jpg', sexual: 0 },
+            screenshots: [{ url: 'https://example.com/milk-cg.jpg', thumbnail: 'https://example.com/milk-cgt.jpg', sexual: 0, violence: 0 }],
+            tags: [{ name: 'Psychological', category: 'cont', rating: 3 }, { name: 'Denpa', category: 'cont', rating: 2.8 }],
+          },
+        ],
+      }),
+    }) as Response;
+  try {
+    const base = await buildPlayBridge({
+      topGenres: ['Psychological', 'Horror'],
+      topThemes: ['Denpa'],
+      topVisual: [],
+      feedback: [{ itemId: 'v751', action: 'played', title: 'Saya no Uta', tags: ['Horror', 'Psychological'] }],
+      communityCollections: [
+        {
+          id: 'shelf-community-denpa',
+          title: 'Real User Denpa Shelf',
+          curator: 'OtherCurator',
+          curatorTag: 'Community Niche Shelf',
+          description: 'Short surreal psychological hidden gems',
+          nicheTags: ['Denpa', 'Psychological'],
+          itemIds: ['v751', 'v29661'],
+          isUserOwned: false,
+          sourceKind: 'animatch',
+        },
+      ],
+    });
+
+    // Zero fake shelves: only the 1 real community collection passed in should exist
+    assert.equal(base.collections.length, 1);
+    assert.equal(base.collections[0].id, 'shelf-community-denpa');
+    assert.equal(base.catalogStats?.vietnameseCount, 1);
+    assert.equal(base.catalogStats?.indieNonJpCount, 1);
+    // Zero fake/synthesized reviews when none were cached or submitted
+    assert.equal(base.allItems.find((x) => x.id === 'v2002')?.reviews.length, 0);
+
+    // Cross-collection co-occurrence boosts Milk inside a bag of milk (v29661) via shared shelf with Saya no Uta (v751)
+    const milk = base.allItems.find((x) => x.id === 'v29661');
+    assert.ok(milk?.crossCollectionBoost);
+    assert.ok(milk.crossCollectionBoost.viaCollections.includes('Real User Denpa Shelf'));
+    assert.equal(milk.heroImageUrl, 'https://example.com/milk-cg.jpg');
+
+    // Dragging Popular↔Niche slider to 95 (Deep Niche) + Short bucket surfaces niche short gem first
+    const nicheShort = scorePlayInteractive(
+      base.allItems,
+      base.collections,
+      { topGenres: ['Psychological', 'Horror'], topThemes: ['Denpa'], savedPositiveIds: ['v751'] },
+      { nicheLevel: 95, recencyLevel: 85, lengthBucket: 'short', dnaWeight: 50, seedIds: ['v751'] }
+    );
+    assert.ok(nicheShort.items.length >= 2);
+    assert.ok(nicheShort.items.every((x) => x.lengthCode <= 2));
+    assert.equal(nicheShort.items[0].id, 'v29661');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PlayMatch parses real VNDB HTML player reviews and merges them with Community + Steam WebAPI reviews', async () => {
+  const sampleVndbHtml = `
+    <article><h1>Reviews</h1><p class="browseopts"><a href="/v2002/reviews#review" class="optselected">All (83)</a></p></article>
+    <article><div><span>Short by <a href="/u199253">lacsativ</a> on 2021-07-29</span><span>10/10</span></div><div></div><div><span>&lt;<a href="/report/w2495">report</a>></span>Great starting point for beginners who want &quot;true&quot; visual novels.<br><br>Solidified my interest in the medium.</div><div><a href="/w2495#threadstart">1 comment</a><span><small> 10 points</small></span></div></article>
+    <article><div><span>Medium by <a href="/u199918">23804</a> on 2022-05-04</span><span>6/10</span></div><div></div><div><span>&lt;<a href="/report/w4250">report</a>></span>Expected a tighter sci-fi plot <span class="spoiler">secret twist</span>... <a href="/w4250#review"> Read more »</a></div><div><small> 4 points</small></div></article>
+  `;
+  const parsed = parseVndbReviewsHtml(sampleVndbHtml, 'v2002');
+  assert.equal(parsed.totalAvailable, 83);
+  assert.equal(parsed.reviews.length, 2);
+  assert.equal(parsed.reviews[0].author, 'lacsativ');
+  assert.equal(parsed.reviews[0].score, 100);
+  assert.equal(parsed.reviews[0].helpfulCount, 10);
+  assert.equal(parsed.reviews[0].sourceUrl, 'https://vndb.org/w2495');
+  assert.equal(parsed.reviews[1].recommended, false);
+  assert.equal(parsed.reviews[1].hasSpoiler, true);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes('vndb.org/v99999/reviews')) {
+      return { ok: true, text: async () => sampleVndbHtml } as Response;
+    }
+    if (s.includes('api.steampowered.com/IUserReviewsService/GetAppReviews/v1')) {
+      return {
+        ok: true,
+        json: async () => ({
+          response: {
+            reviews: [
+              {
+                recommendationid: '999001',
+                voted_up: true,
+                review: 'Incredible time-travel thriller with unforgettable lab banter.',
+                author: { playtime_forever: 2400 },
+                votes_up: 18,
+                timestamp_created: 1735689600,
+              },
+            ],
+          },
+        }),
+      } as Response;
+    }
+    return { ok: false, json: async () => ({}), text: async () => '' } as Response;
+  };
+  try {
+    const merged = await getPlayItemReviews({
+      vnId: 'v99999',
+      steamAppId: 412830,
+      localReviews: [
+        {
+          id: 'db-1',
+          vnId: 'v99999',
+          author: 'LocalPlayer',
+          recommended: true,
+          score: 95,
+          hoursPlayed: 45,
+          axes: { story: 5, art: 5, ost: 5, pacing: 4 },
+          summary: 'Tác phẩm mở đường hoàn hảo cho dòng Sci-Fi Visual Novel.',
+          source: 'Community',
+          createdAt: '2026-04-01',
+        },
+      ],
+    });
+    assert.equal(merged.reviews[0].source, 'Community');
+    assert.ok(merged.reviews.some((r) => r.source === 'VNDB' && r.author === 'lacsativ'));
+    assert.ok(merged.reviews.some((r) => r.source === 'Steam' && r.hoursPlayed === 40));
+    assert.equal(merged.totalAvailable, 85);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PlayMatch parses Steam PC requirements HTML and builds full VN detail dossier (publishers, specs, gallery, staff, relations)', async () => {
+  const minSpec = parseSteamRequirementsHtml(
+    '<strong>Minimum:</strong><br><ul class="bb_ul"><li><strong>OS:</strong> Windows 10 64-bit<br></li><li><strong>Processor:</strong> Intel Core i3<br></li><li><strong>Memory:</strong> 4 GB RAM<br></li><li><strong>Graphics:</strong> DirectX 11 GPU<br></li><li><strong>Storage:</strong> 7 GB available space</li></ul>'
+  );
+  assert.ok(minSpec);
+  assert.equal(minSpec.os, 'Windows 10 64-bit');
+  assert.equal(minSpec.processor, 'Intel Core i3');
+  assert.equal(minSpec.memory, '4 GB RAM');
+  assert.equal(minSpec.storage, '7 GB available space');
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes('api.vndb.org/kana/vn')) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              id: 'v20020',
+              title: 'Sample Dossier VN',
+              alttitle: 'サンプルVN',
+              aliases: ['SDVN'],
+              released: '2021-05-10',
+              rating: 86,
+              votecount: 920,
+              length: 4,
+              length_minutes: 2100,
+              length_votes: 140,
+              platforms: ['win', 'swi'],
+              languages: ['ja', 'en', 'vi'],
+              olang: 'ja',
+              description: 'Full detailed synopsis here.',
+              developers: [{ name: 'Studio A' }],
+              staff: [{ name: 'Writer X', original: 'ライターX', role: 'scenario', note: null }],
+              relations: [{ id: 'v20021', title: 'Sample Dossier VN 2', relation: 'seq', relation_official: true }],
+              image: { url: 'https://example.com/cover.jpg', sexual: 0 },
+              screenshots: [
+                { url: 'https://example.com/shot1.jpg', thumbnail: 'https://example.com/shot1t.jpg', sexual: 0, violence: 0 },
+                { url: 'https://example.com/shot2.jpg', thumbnail: 'https://example.com/shot2t.jpg', sexual: 0, violence: 0 },
+              ],
+              tags: [{ name: 'Mystery', category: 'cont', rating: 2.8, spoiler: 0 }],
+              extlinks: [{ label: 'Official Site', url: 'https://example.com/vn' }],
+            },
+          ],
+        }),
+      } as Response;
+    }
+    if (s.includes('api.vndb.org/kana/release')) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              id: 'r1001',
+              title: 'Sample Dossier VN - Steam Edition',
+              released: '2022-01-15',
+              platforms: ['win'],
+              languages: [{ lang: 'en' }],
+              voiced: 4,
+              engine: 'KiriKiri',
+              minage: 15,
+              freeware: false,
+              producers: [{ developer: false, publisher: true, name: 'Spike Chunsoft' }],
+              extlinks: [{ name: 'steam', id: '412830', url: 'https://store.steampowered.com/app/412830/' }],
+            },
+          ],
+        }),
+      } as Response;
+    }
+    if (s.includes('store.steampowered.com/api/appdetails')) {
+      return {
+        ok: true,
+        json: async () => ({
+          '412830': {
+            success: true,
+            data: {
+              developers: ['Studio A'],
+              publishers: ['Spike Chunsoft'],
+              pc_requirements: {
+                minimum: '<strong>Minimum:</strong><ul><li><strong>OS:</strong> Windows 10</li><li><strong>Memory:</strong> 4 GB RAM</li></ul>',
+                recommended: '<strong>Recommended:</strong><ul><li><strong>OS:</strong> Windows 11</li><li><strong>Memory:</strong> 8 GB RAM</li></ul>',
+              },
+              screenshots: [],
+            },
+          },
+        }),
+      } as Response;
+    }
+    if (s.includes('api.steamcmd.net/v1/info/412830')) {
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            '412830': {
+              common: { controller_support: 'full', review_percentage: 95, oslist: 'windows' },
+              extended: { publisher: 'Spike Chunsoft' },
+              depots: { '412831': { config: { oslist: 'windows' }, manifests: { public: { size: String(5 * 1024 ** 3) } } } },
+            },
+          },
+        }),
+      } as Response;
+    }
+    return { ok: false, json: async () => ({}), text: async () => '' } as Response;
+  };
+  try {
+    const detail = await fetchPlayVnDetail({ vnId: 'v20020', nsfwEnabled: false });
+    assert.ok(detail);
+    assert.ok(detail.publishers.includes('Spike Chunsoft'));
+    assert.ok(detail.engines.includes('KiriKiri'));
+    assert.equal(detail.screenshots.length, 2);
+    assert.equal(detail.systemRequirements.source, 'steam-store');
+    assert.equal(detail.systemRequirements.minimum?.memory, '4 GB RAM');
+    assert.equal(detail.systemRequirements.recommended?.memory, '8 GB RAM');
+    assert.equal(detail.systemRequirements.installSizeGb, 5);
+    assert.equal(detail.staff[0]?.name, 'Writer X');
+    assert.equal(detail.relations[0]?.relation, 'Sequel');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('OtoMatch Sonic Orbit computes harmonic Camelot transitions, 3 branching satellites, phrase cue points, and Smart Cue Skip', async () => {
+  // Camelot harmonic wheel checks
+  assert.equal(camelotCompatibility('8A', '8A').match, true);
+  assert.equal(camelotCompatibility('8A', '9A').match, true);
+  assert.equal(camelotCompatibility('8A', '8B').match, true);
+  assert.equal(camelotCompatibility('8A', '2A').match, false);
+
+  // BPM compatibility handles double-time / half-time & caps tempo nudge cleanly within ±6%
+  const closeBpm = bpmCompatibility(102, 105);
+  assert.equal(closeBpm.delta, 3);
+  assert.ok(closeBpm.nudgeRate >= 0.94 && closeBpm.nudgeRate <= 1.06);
+  const halfTime = bpmCompatibility(88, 176);
+  assert.equal(halfTime.delta, 0);
+
+  // Phrase cue points & Smart Cue Skip analysis
+  const energy = Array.from({ length: 72 }, (_, i) => (i % 8 === 0 ? 0.25 : 0.72));
+  const layout = computeMusicalCuePoints(30, 102, energy);
+  assert.ok(layout.cuePoints.length >= 2);
+  assert.ok(layout.loopEndSec > layout.loopStartSec + 10);
+
+  const farSkip = findSmartSkipTarget(1.5, 30, layout, energy);
+  assert.equal(farSkip.shouldSkip, true);
+  assert.ok(farSkip.jumpToSec > 2.5 && farSkip.jumpToSec < farSkip.targetCueSec);
+  assert.ok(farSkip.savedSec >= 1.0);
+
+  const nearSkip = findSmartSkipTarget(layout.cuePoints[0] - 0.8, 30, layout, energy);
+  assert.equal(nearSkip.shouldSkip, false);
+
+  // Audio proxy allowlist blocks SSRF
+  assert.equal(isAllowedOtoAudioUrl('https://audio-ssl.itunes.apple.com/itunes-assets/test.m4a'), true);
+  assert.equal(isAllowedOtoAudioUrl('https://is1-ssl.mzstatic.com/preview.m4a'), true);
+  assert.equal(isAllowedOtoAudioUrl('http://audio-ssl.itunes.apple.com/test.m4a'), false);
+  assert.equal(isAllowedOtoAudioUrl('https://evil.example.com/test.m4a'), false);
+  assert.equal(isAllowedOtoAudioUrl('http://127.0.0.1:3001/api/health'), false);
+
+  // Branching satellites pick 3 distinct next tracks (same, lift, drift)
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, json: async () => ({}) } as Response);
+  try {
+    const res = await buildOtoBridge({
+      topGenres: ['Romance', 'Drama'],
+      topThemes: ['Slice of Life'],
+      topVisual: ['era_1980s', 'style_retro_cel'],
+      feedback: [],
+    });
+    const cur = res.allTracks[0];
+    assert.ok(res.allTracks.length >= 60);
+    assert.ok(cur && cur.bpm > 0 && cur.camelotKey);
+    const sats = pickOrbitSatellites(cur, res.allTracks);
+    assert.equal(sats.length, 3);
+    assert.deepEqual(sats.map((s) => s.kind), ['same', 'lift', 'drift']);
+    assert.equal(new Set(sats.map((s) => s.track.id)).size, 3);
+    // With 66 diverse tracks covering all Camelot keys & BPM bands, Same Orbit transition should be very smooth (>= 85%)
+    assert.ok(sats[0].plan.score >= 85);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('OtoMatch supports lazy single-track preview resolution and live iTunes JP discovery expansion', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes('itunes.apple.com/search')) {
+      return {
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              trackId: 123456789,
+              trackName: 'Midnight Pretenders',
+              artistName: 'Tomoko Aran',
+              collectionName: 'Fuyukukan',
+              releaseDate: '1983-05-28T07:00:00Z',
+              primaryGenreName: 'J-Pop',
+              previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a',
+              artworkUrl100: 'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
+              trackViewUrl: 'https://music.apple.com/jp/album/sample',
+            },
+          ],
+        }),
+      } as Response;
+    }
+    return { ok: false, json: async () => ({}) } as Response;
+  };
+  try {
+    const pv = await fetchOtoTrackPreview('oto-4am-onuki');
+    assert.ok(pv);
+    assert.equal(pv.previewUrl, 'https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a');
+    assert.match(pv.streamUrl ?? '', /^\/api\/musubi\/oto\/stream\?url=/);
+
+    const discovered = await discoverItunesJpTracks('Tomoko Aran', 8);
+    assert.equal(discovered.length, 1);
+    assert.equal(discovered[0].title, 'Midnight Pretenders');
+    assert.equal(discovered[0].era, '1980s');
+    assert.ok(discovered[0].streamUrl?.startsWith('/api/musubi/oto/stream?url='));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

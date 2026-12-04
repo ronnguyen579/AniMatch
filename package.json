@@ -12,6 +12,8 @@
     "typecheck": "tsc -p packages/engine/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "db:init": "tsx scripts/init-db.ts",
     "db:import": "tsx scripts/import-anime.ts",
+    "vn:import": "tsx --tsconfig tsconfig.base.json scripts/import-vn.ts",
+    "oto:import": "tsx --tsconfig tsconfig.base.json scripts/import-oto.ts",
     "data:audit": "tsx scripts/audit-data.mjs",
     "enrich:fetch": "node anilist_enrich.mjs fetch data/anime.csv anilist_enriched.jsonl",
     "enrich:merge": "node anilist_enrich.mjs merge data/anime.csv anilist_enriched.jsonl data/anime_enriched.csv",

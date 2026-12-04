@@ -46,6 +46,8 @@ import {
   type TagSortMode,
 } from './components/GenreSelector';
 import { MusubiPortal } from './components/MusubiPortal';
+import { GlobalApiProgressBar, InlineConceptProgress } from './components/ConceptProgressBar';
+import { trackApiCall } from './lib/apiProgress';
 import './style.css';
 
 const ROOT = '';
@@ -53,39 +55,41 @@ const getToken = () => localStorage.getItem('animatch_session');
 const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 async function api<T>(path: string, opt: RequestInit = {}): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(ROOT + path, {
-      ...opt,
-      headers: {
-        ...(opt.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
-        ...opt.headers,
-      },
-    });
-  } catch (cause) {
-    throw new Error(
-      `Không kết nối được API (${path}). Kiểm tra terminal backend ở cổng 3001 và chỉ chạy frontend tại 5173. ${
-        cause instanceof Error ? cause.message : String(cause)
-      }`
-    );
-  }
-  if (!res.ok) {
-    let message = `${path}: API ${res.status} ${res.statusText}`;
+  return trackApiCall(path, async () => {
+    let res: Response;
     try {
-      const body = await res.json();
-      message = `${path}: ${body.error || message}${body.code ? ` (${body.code})` : ''}`;
-    } catch {}
-    if (res.status === 502 || res.status === 503 || res.status === 504)
-      message = 'Backend chưa phản hồi qua Vite proxy (127.0.0.1:3001). Hãy khởi động API trước.';
-    if (res.status === 401) message += ' — Phiên ẩn danh có thể đã hết hạn. Hãy tạo profile mới nếu cần.';
-    throw new Error(message);
-  }
-  try {
-    return (await res.json()) as T;
-  } catch {
-    throw new Error(`API ${path} trả dữ liệu không phải JSON. Có thể frontend đang trỏ sai server.`);
-  }
+      res = await fetch(ROOT + path, {
+        ...opt,
+        headers: {
+          ...(opt.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+          ...opt.headers,
+        },
+      });
+    } catch (cause) {
+      throw new Error(
+        `Không kết nối được API (${path}). Kiểm tra terminal backend ở cổng 3001 và chỉ chạy frontend tại 5173. ${
+          cause instanceof Error ? cause.message : String(cause)
+        }`
+      );
+    }
+    if (!res.ok) {
+      let message = `${path}: API ${res.status} ${res.statusText}`;
+      try {
+        const body = await res.json();
+        message = `${path}: ${body.error || message}${body.code ? ` (${body.code})` : ''}`;
+      } catch {}
+      if (res.status === 502 || res.status === 503 || res.status === 504)
+        message = 'Backend chưa phản hồi qua Vite proxy (127.0.0.1:3001). Hãy khởi động API trước.';
+      if (res.status === 401) message += ' — Phiên ẩn danh có thể đã hết hạn. Hãy tạo profile mới nếu cần.';
+      throw new Error(message);
+    }
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new Error(`API ${path} trả dữ liệu không phải JSON. Có thể frontend đang trỏ sai server.`);
+    }
+  });
 }
 
 type Tab = 'discover' | 'swipe' | 'library' | 'profile' | 'benchmark';
@@ -574,7 +578,7 @@ function Intro({
                   ACTIVE MODE · <b>{modes.find((x) => x.id === mode)?.name}</b>
                 </span>
                 <button disabled={busy} className="primary" type="submit">
-                  {busy ? 'Đang khởi tạo…' : 'Start swiping'} <ArrowRight size={15} strokeWidth={1.5} />
+                  {busy ? 'Calibrating…' : 'Start swiping'} <ArrowRight size={15} strokeWidth={1.5} />
                 </button>
               </div>
             </motion.form>
@@ -630,7 +634,7 @@ function FranchiseNotice({ animeId, onChanged }: { animeId: number; onChanged: (
         <Link2 size={16} strokeWidth={1.5} /> AniList Franchise Graph
       </h3>
       {!data ? (
-        <p className="muted">Đang tải quan hệ PREQUEL…</p>
+        <InlineConceptProgress gerund="Tracing" caption="Đang đối chiếu quan hệ PREQUEL từ AniList…" compact />
       ) : (
         <>
           <p className="muted">
@@ -713,7 +717,7 @@ function PickTonight({ onBookmark }: { onBookmark: (id: number) => Promise<void>
         <h2>Pick 1 Tonight</h2>
         <p>Gợi ý một tác phẩm từ danh sách đã Like nhưng chưa nằm trong Watchlist, ưu tiên điểm số và gu cá nhân.</p>
         {loading && !pick ? (
-          <p>Đang chọn…</p>
+          <InlineConceptProgress gerund="Curating" caption="Đang tuyển chọn tác phẩm phù hợp nhất cho tối nay…" compact />
         ) : pick?.anime ? (
           <>
             <h3>{pick.anime.title}</h3>
@@ -1112,6 +1116,7 @@ function App() {
   if (!profile)
     return (
       <MotionConfig reducedMotion="user">
+        <GlobalApiProgressBar />
         <Intro options={options} onCreate={create} busy={busy} />
         {toaster}
       </MotionConfig>
@@ -1177,6 +1182,7 @@ function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <GlobalApiProgressBar />
       <div className="layout">
         <aside className="sidebar">
           <Logo onEasterEgg={() => setMusubiOpen(true)} />

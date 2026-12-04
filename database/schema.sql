@@ -115,3 +115,91 @@ CREATE TABLE IF NOT EXISTS musubi_domain_feedback (
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS musubi_domain_fb_idx ON musubi_domain_feedback(profile_id, domain, id DESC);
+CREATE TABLE IF NOT EXISTS musubi_play_reviews (
+ id BIGSERIAL PRIMARY KEY,
+ profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ vn_id TEXT NOT NULL,
+ author_name TEXT NOT NULL DEFAULT 'Player',
+ recommended BOOLEAN NOT NULL DEFAULT true,
+ score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 100),
+ hours_played INTEGER,
+ axes JSONB NOT NULL DEFAULT '{}'::jsonb,
+ summary TEXT NOT NULL,
+ has_spoiler BOOLEAN NOT NULL DEFAULT false,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS musubi_play_reviews_vn_idx ON musubi_play_reviews(vn_id, id DESC);
+CREATE TABLE IF NOT EXISTS visual_novels (
+ id TEXT PRIMARY KEY,
+ title TEXT NOT NULL,
+ title_original TEXT NOT NULL DEFAULT '',
+ year INTEGER,
+ score DOUBLE PRECISION,
+ vote_count INTEGER NOT NULL DEFAULT 0,
+ length_code INTEGER NOT NULL DEFAULT 3,
+ length_label TEXT NOT NULL DEFAULT 'Medium (10–30h)',
+ platforms TEXT[] NOT NULL DEFAULT '{}',
+ genres TEXT[] NOT NULL DEFAULT '{}',
+ themes TEXT[] NOT NULL DEFAULT '{}',
+ developers TEXT[] NOT NULL DEFAULT '{}',
+ olang TEXT NOT NULL DEFAULT 'ja',
+ has_vietnamese BOOLEAN NOT NULL DEFAULT false,
+ hook TEXT NOT NULL DEFAULT '',
+ synopsis TEXT NOT NULL DEFAULT '',
+ image_url TEXT NOT NULL DEFAULT '',
+ hero_image_url TEXT NOT NULL DEFAULT '',
+ screenshots JSONB NOT NULL DEFAULT '[]'::jsonb,
+ vndb_url TEXT NOT NULL DEFAULT '',
+ steam_app_id INTEGER,
+ store_url TEXT NOT NULL DEFAULT '',
+ nsfw BOOLEAN NOT NULL DEFAULT false,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS visual_novels_votes_idx ON visual_novels(vote_count DESC, score DESC);
+CREATE TABLE IF NOT EXISTS musubi_play_review_cache (
+ vn_id TEXT PRIMARY KEY,
+ reviews JSONB NOT NULL DEFAULT '[]'::jsonb,
+ total_available INTEGER NOT NULL DEFAULT 0,
+ fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS musubi_play_collections (
+ id TEXT PRIMARY KEY,
+ profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ curator_name TEXT NOT NULL DEFAULT 'Curator',
+ title TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '',
+ niche_tags TEXT[] NOT NULL DEFAULT '{}',
+ item_ids TEXT[] NOT NULL DEFAULT '{}',
+ source_kind TEXT NOT NULL DEFAULT 'animatch',
+ source_url TEXT NOT NULL DEFAULT '',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE musubi_play_collections ADD COLUMN IF NOT EXISTS source_kind TEXT NOT NULL DEFAULT 'animatch';
+ALTER TABLE musubi_play_collections ADD COLUMN IF NOT EXISTS source_url TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS musubi_play_collections_profile_idx ON musubi_play_collections(profile_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS oto_tracks (
+ id TEXT PRIMARY KEY,
+ title TEXT NOT NULL,
+ artist TEXT NOT NULL,
+ album TEXT NOT NULL DEFAULT '',
+ year INTEGER NOT NULL DEFAULT 2020,
+ music_genres TEXT[] NOT NULL DEFAULT '{}',
+ moods TEXT[] NOT NULL DEFAULT '{}',
+ era TEXT NOT NULL DEFAULT '2020s',
+ bpm_feel TEXT NOT NULL DEFAULT '112 BPM',
+ bpm INTEGER NOT NULL DEFAULT 112,
+ camelot_key TEXT NOT NULL DEFAULT '8A',
+ energy DOUBLE PRECISION NOT NULL DEFAULT 0.6,
+ visual_affinities TEXT[] NOT NULL DEFAULT '{}',
+ anime_dna_hints TEXT[] NOT NULL DEFAULT '{}',
+ cultural_story TEXT NOT NULL DEFAULT '',
+ song_meaning TEXT,
+ is_instrumental BOOLEAN NOT NULL DEFAULT false,
+ preview_url TEXT,
+ artwork_url TEXT NOT NULL DEFAULT '',
+ apple_music_url TEXT,
+ source TEXT NOT NULL DEFAULT 'itunes-jp',
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS oto_tracks_year_idx ON oto_tracks(year DESC);

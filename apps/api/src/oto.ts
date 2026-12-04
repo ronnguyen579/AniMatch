@@ -1,4 +1,51 @@
-import { formatVisualStyleTag, type OtoAction, type OtoBridgeResponse, type OtoTrack, type YomiRadarAxis } from '@animatch/shared';
+import {
+ formatVisualStyleTag,
+ parseBpmFromFeel,
+ type OtoAction,
+ type OtoBridgeResponse,
+ type OtoTrack,
+ type YomiRadarAxis,
+} from '@animatch/shared';
+import type pg from 'pg';
+import { OTO_CATALOG_EXTRA } from './otoCatalogExtra.js';
+
+const TRACK_HARMONIC_META: Record<string, { camelotKey: string; energy: number }> = {
+ 'oto-plastic-love': { camelotKey: '8A', energy: 0.66 },
+ 'oto-stay-with-me': { camelotKey: '9A', energy: 0.58 },
+ 'oto-ride-on-time': { camelotKey: '9B', energy: 0.78 },
+ 'oto-remember-summer-days': { camelotKey: '8B', energy: 0.72 },
+ 'oto-arurian-dance': { camelotKey: '7A', energy: 0.34 },
+ 'oto-feather': { camelotKey: '8A', energy: 0.48 },
+ 'oto-yume-utsutsu': { camelotKey: '7B', energy: 0.32 },
+ 'oto-for-lovers': { camelotKey: '6B', energy: 0.3 },
+ 'oto-porcelain': { camelotKey: '6A', energy: 0.24 },
+ 'oto-asleep-among-endives': { camelotKey: '5B', energy: 0.22 },
+ 'oto-two-months': { camelotKey: '9A', energy: 0.74 },
+ 'oto-potage': { camelotKey: '10B', energy: 0.79 },
+ 'oto-eureka': { camelotKey: '10A', energy: 0.76 },
+ 'oto-marunouchi-sadistic': { camelotKey: '8A', energy: 0.62 },
+ 'oto-parade': { camelotKey: '11A', energy: 0.8 },
+ 'oto-labyrinth': { camelotKey: '9A', energy: 0.78 },
+ 'oto-polyrhythm': { camelotKey: '10B', energy: 0.84 },
+ 'oto-telecaster-stripes': { camelotKey: '11A', energy: 0.91 },
+ 'oto-senbonzakura-wagakki': { camelotKey: '12A', energy: 0.95 },
+ 'oto-rising-shamisen': { camelotKey: '11A', energy: 0.88 },
+ 'oto-summer-hisaishi': { camelotKey: '7B', energy: 0.54 },
+ 'oto-shinunoga-ewa': { camelotKey: '7A', energy: 0.64 },
+ 'oto-yoru-ni-kakeru': { camelotKey: '10A', energy: 0.86 },
+ 'oto-meltdown-vocaloid': { camelotKey: '12A', energy: 0.93 },
+};
+
+export function isAllowedOtoAudioUrl(rawUrl: string): boolean {
+ try {
+  const u = new URL(rawUrl);
+  if (u.protocol !== 'https:') return false;
+  const host = u.hostname.toLowerCase();
+  return host.endsWith('.apple.com') || host.endsWith('.mzstatic.com');
+ } catch {
+  return false;
+ }
+}
 
 interface SeedTrack {
  id: string;
@@ -13,10 +60,16 @@ interface SeedTrack {
  moods: string[];
  era: string;
  bpmFeel: string;
+ camelotKey?: string;
+ energy?: number;
  visualAffinities: string[];
  animeDNAHints: string[];
  culturalStory: string;
- songMeaning: string;
+ songMeaning: string | null;
+ previewUrl?: string | null;
+ artworkUrl?: string;
+ appleMusicUrl?: string;
+ fromDb?: boolean;
 }
 
 export interface DomainFeedbackRow {
@@ -438,6 +491,7 @@ const OTO_CATALOG: SeedTrack[] = [
   culturalStory: 'Văn hóa Vocaloid độc nhất vô nhị của cộng đồng sáng tạo Nhật Bản — nơi giọng hát tổng hợp kết nối hàng triệu nghệ sĩ trẻ.',
   songMeaning: 'Lời cổ vũ dành cho mọi người sáng tạo: những giai điệu hay cảm xúc nhỏ bé nhất trong lòng bạn, khi được cất tiếng và chia sẻ ra thế giới, đều có thể kết nối và chạm tới vô số trái tim khác.',
  },
+ ...OTO_CATALOG_EXTRA,
 ];
 
 /** Map Anime Taste DNA (genres + themes + visual styles) -> target Japanese music moods & genres. */
@@ -515,7 +569,7 @@ export function mapAnimeDnaToMusicVibe(
 async function enrichWithItunesPreview(tracks: SeedTrack[]): Promise<Map<string, { previewUrl: string | null; artworkUrl: string; appleMusicUrl?: string }>> {
  const results = new Map<string, { previewUrl: string | null; artworkUrl: string; appleMusicUrl?: string }>();
  await Promise.allSettled(
-  tracks.slice(0, 10).map(async t => {
+  tracks.slice(0, 12).map(async t => {
    const ctrl = new AbortController();
    const timer = setTimeout(() => ctrl.abort(), 3200);
    try {
@@ -541,6 +595,362 @@ async function enrichWithItunesPreview(tracks: SeedTrack[]): Promise<Map<string,
  return results;
 }
 
+let bgWarmingInFlight = false;
+function warmRemainingPreviewsInBackground(seeds: SeedTrack[]) {
+ if (bgWarmingInFlight || seeds.length === 0) return;
+ bgWarmingInFlight = true;
+ void (async () => {
+  try {
+   for (let i = 0; i < seeds.length; i += 6) {
+    const batch = seeds.slice(i, i + 6).filter(s => !previewCache.has(s.id));
+    if (!batch.length) continue;
+    const fetched = await enrichWithItunesPreview(batch);
+    for (const [id, info] of fetched) previewCache.set(id, info);
+    await new Promise(r => setTimeout(r, 350));
+   }
+  } finally {
+   bgWarmingInFlight = false;
+  }
+ })();
+}
+
+/** On-demand single-track iTunes JP preview resolver for lazy hydration when user selects any track from the expanded catalog. */
+export async function fetchOtoTrackPreview(trackId: string): Promise<{
+ id: string;
+ previewUrl: string | null;
+ streamUrl: string | null;
+ artworkUrl: string;
+ appleMusicUrl?: string;
+} | null> {
+ const seed = OTO_CATALOG.find(x => x.id === trackId);
+ if (!seed) return null;
+ const cached = previewCache.get(seed.id);
+ if (cached) {
+  return {
+   id: seed.id,
+   previewUrl: cached.previewUrl,
+   streamUrl: cached.previewUrl ? `/api/musubi/oto/stream?url=${encodeURIComponent(cached.previewUrl)}` : null,
+   artworkUrl: cached.artworkUrl,
+   appleMusicUrl: cached.appleMusicUrl,
+  };
+ }
+ const fetched = await enrichWithItunesPreview([seed]);
+ const info = fetched.get(seed.id) ?? { previewUrl: null, artworkUrl: '' };
+ if (info.previewUrl || info.artworkUrl) previewCache.set(seed.id, info);
+ return {
+  id: seed.id,
+  previewUrl: info.previewUrl,
+  streamUrl: info.previewUrl ? `/api/musubi/oto/stream?url=${encodeURIComponent(info.previewUrl)}` : null,
+  artworkUrl: info.artworkUrl,
+  appleMusicUrl: info.appleMusicUrl,
+ };
+}
+
+/** Real live iTunes JP Search discovery so users can expand Sonic Orbit with extra real Japanese tracks on demand. */
+export async function discoverItunesJpTracks(query: string, limit = 12): Promise<OtoTrack[]> {
+ const clean = query.trim();
+ if (!clean) return [];
+ const ctrl = new AbortController();
+ const timer = setTimeout(() => ctrl.abort(), 5000);
+ try {
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(clean)}&country=JP&media=music&entity=song&limit=${Math.min(20, Math.max(4, limit))}`;
+  const res = await fetch(url, { signal: ctrl.signal });
+  if (!res.ok) return [];
+  const json = await res.json() as {
+   results?: Array<{
+    trackId?: number;
+    trackName?: string;
+    artistName?: string;
+    collectionName?: string;
+    releaseDate?: string;
+    primaryGenreName?: string;
+    previewUrl?: string;
+    artworkUrl100?: string;
+    trackViewUrl?: string;
+   }>;
+  };
+  const camelotCycle = ['7A', '8A', '9A', '10A', '8B', '9B', '7B', '11A'];
+  const out: OtoTrack[] = [];
+  const seen = new Set<string>();
+  for (const r of json?.results ?? []) {
+   if (!r?.trackId || !r?.trackName || !r?.artistName || !r?.previewUrl) continue;
+   const dedupKey = `${r.artistName.toLowerCase()}::${r.trackName.toLowerCase()}`;
+   if (seen.has(dedupKey)) continue;
+   seen.add(dedupKey);
+   const year = r.releaseDate && /^\d{4}/.test(r.releaseDate) ? Number(r.releaseDate.slice(0, 4)) : 2020;
+   const era = year < 1980 ? '1970s' : year < 1990 ? '1980s' : year < 2000 ? '1990s' : year < 2010 ? '2000s' : year < 2020 ? '2010s' : '2020s';
+   const genre = r.primaryGenreName || 'J-Pop';
+   const gLower = genre.toLowerCase();
+   const bpm = gLower.includes('rock') || gLower.includes('metal')
+    ? 136
+    : gLower.includes('electronic') || gLower.includes('dance')
+      ? 124
+      : gLower.includes('jazz') || gLower.includes('hip-hop') || gLower.includes('r&b')
+        ? 98
+        : gLower.includes('classical') || gLower.includes('ambient')
+          ? 82
+          : 112;
+   const energy = gLower.includes('rock') || gLower.includes('dance') ? 0.8 : gLower.includes('ambient') || gLower.includes('classical') ? 0.34 : 0.62;
+   const camelotKey = camelotCycle[Number(r.trackId) % camelotCycle.length];
+   const artworkUrl = r.artworkUrl100 ? r.artworkUrl100.replace('100x100bb', '600x600bb') : '';
+   const q = encodeURIComponent(`${r.artistName} ${r.trackName}`);
+   out.push({
+    id: `oto-itunes-${r.trackId}`,
+    title: r.trackName,
+    artist: r.artistName,
+    album: r.collectionName || 'Single',
+    year,
+    musicGenres: [genre, clean.length <= 24 ? clean : 'Japanese Music'].filter((v, i, a) => a.indexOf(v) === i),
+    moods: energy >= 0.72 ? ['Energetic', 'Neon Night'] : energy <= 0.42 ? ['Dreamy', 'Meditative'] : ['Nostalgic Night', 'Urban Groove'],
+    era,
+    bpmFeel: `${bpm} BPM`,
+    bpm,
+    camelotKey,
+    energy,
+    visualAffinities: [],
+    animeDNAHints: [],
+    culturalStory: `Khám phá trực tiếp từ Apple iTunes JP theo từ khóa "${clean}" (${genre} · ${year}).`,
+    songMeaning: null,
+    isInstrumental: false,
+    lyrics: null,
+    lyricsSource: null,
+    previewUrl: r.previewUrl,
+    streamUrl: `/api/musubi/oto/stream?url=${encodeURIComponent(r.previewUrl)}`,
+    artworkUrl,
+    appleMusicUrl: r.trackViewUrl,
+    youtubeId: null,
+    youtubeEmbedUrl: null,
+    spotifySearchUrl: `https://open.spotify.com/search/${q}`,
+    youtubeMusicUrl: `https://music.youtube.com/search?q=${q}`,
+    matchScore: 82,
+    matchedSignals: [genre, era],
+    explanation: `Mở rộng trực tiếp từ iTunes JP ("${clean}") — sẵn sàng nối chuyển mượt ở ${bpm} BPM (Key ${camelotKey}).`,
+   });
+  }
+  return out;
+ } catch {
+  return [];
+ } finally {
+  clearTimeout(timer);
+ }
+}
+
+interface OtoSceneSpec {
+ query: string;
+ genres: string[];
+ moods: string[];
+ visualAffinities: string[];
+ animeDNAHints: string[];
+ bpmBase: number;
+ energy: number;
+ instrumental?: boolean;
+}
+
+const OTO_SCENE_QUERIES: OtoSceneSpec[] = [
+ // City Pop & 80s Boogie
+ { query: 'Mariya Takeuchi', genres: ['City Pop', 'Disco Funk'], moods: ['Retro Glamour', 'Nostalgic Night'], visualAffinities: ['style_retro_cel', 'era_1980s', 'tone_neon'], animeDNAHints: ['Romance', 'Drama', 'Slice of Life'], bpmBase: 106, energy: 0.66 },
+ { query: 'Tatsuro Yamashita', genres: ['City Pop', 'Jazz Funk'], moods: ['Sunlit', 'Coastal Breeze', 'Retro Glamour'], visualAffinities: ['style_retro_cel', 'era_1980s', 'lighting_bright_airy'], animeDNAHints: ['Romance', 'Adventure', 'Slice of Life'], bpmBase: 116, energy: 0.74 },
+ { query: 'Anri', genres: ['City Pop', 'Boogie'], moods: ['Coastal Breeze', 'Sunlit', 'Nostalgic Night'], visualAffinities: ['style_retro_cel', 'era_1980s', 'palette_pastel'], animeDNAHints: ['Slice of Life', 'Romance', 'School'], bpmBase: 114, energy: 0.7 },
+ { query: 'Toshiki Kadomatsu', genres: ['City Pop', 'Boogie'], moods: ['Retro Glamour', 'Urban Groove', 'Neon Night'], visualAffinities: ['style_retro_cel', 'era_1980s', 'tone_neon'], animeDNAHints: ['Romance', 'Adult Cast', 'Action'], bpmBase: 118, energy: 0.76 },
+ { query: 'Taeko Onuki', genres: ['City Pop', 'Art Pop'], moods: ['Nostalgic Night', 'Velvet', 'Melancholic'], visualAffinities: ['style_retro_cel', 'era_1970s', 'tone_warm'], animeDNAHints: ['Drama', 'Romance', 'Mystery'], bpmBase: 98, energy: 0.48 },
+ { query: 'Meiko Nakahara', genres: ['City Pop', 'Disco Funk'], moods: ['Euphoric', 'Retro Glamour'], visualAffinities: ['style_retro_cel', 'era_1980s', 'palette_vibrant'], animeDNAHints: ['Romance', 'Comedy', 'Music'], bpmBase: 122, energy: 0.8 },
+ // Japanese Jazz Fusion & Jazz
+ { query: 'Casiopea', genres: ['Jazz Fusion', 'City Pop'], moods: ['Sunlit', 'Euphoric', 'Coastal Breeze'], visualAffinities: ['style_retro_cel', 'lighting_bright_airy'], animeDNAHints: ['Adventure', 'Sports', 'Racing'], bpmBase: 126, energy: 0.82, instrumental: true },
+ { query: 'Masayoshi Takanaka', genres: ['Jazz Fusion', 'Tropical Funk'], moods: ['Coastal Breeze', 'Sunlit', 'Playful'], visualAffinities: ['lighting_bright_airy', 'palette_vibrant'], animeDNAHints: ['Adventure', 'Comedy', 'Slice of Life'], bpmBase: 124, energy: 0.78, instrumental: true },
+ { query: 'T-SQUARE', genres: ['Jazz Fusion', 'City Pop'], moods: ['Sunlit', 'Energetic'], visualAffinities: ['style_retro_cel', 'palette_vibrant'], animeDNAHints: ['Sports', 'Racing', 'Adventure'], bpmBase: 130, energy: 0.84, instrumental: true },
+ // Shibuya-kei, Acid Jazz & Neo-Soul
+ { query: 'Lamp', genres: ['Shibuya-kei', 'Bossa Nova Pop'], moods: ['Dreamy', 'Nostalgic Night', 'Velvet'], visualAffinities: ['style_painterly_watercolor', 'palette_pastel'], animeDNAHints: ['Romance', 'Slice of Life', 'Iyashikei'], bpmBase: 94, energy: 0.4 },
+ { query: 'KIRINJI', genres: ['Shibuya-kei', 'City Pop'], moods: ['Melancholic', 'Nostalgic Night', 'Dreamy'], visualAffinities: ['style_warm_nostalgic', 'lighting_dark_noir'], animeDNAHints: ['Drama', 'Romance', 'Sci-Fi'], bpmBase: 98, energy: 0.48 },
+ { query: 'Cornelius', genres: ['Shibuya-kei', 'Avant-Garde Synth'], moods: ['Playful', 'Surreal', 'Futuristic'], visualAffinities: ['style_avant_garde', 'palette_vibrant'], animeDNAHints: ['Sci-Fi', 'Comedy', 'Avant Garde'], bpmBase: 120, energy: 0.72 },
+ { query: 'Tokyo Jihen', genres: ['Acid Jazz Rock', 'J-Rock'], moods: ['Noir Chic', 'Dramatic', 'Energetic'], visualAffinities: ['lighting_dark_noir', 'style_gothic_dark'], animeDNAHints: ['Drama', 'Mystery', 'Psychological'], bpmBase: 136, energy: 0.84 },
+ { query: 'Sheena Ringo', genres: ['Acid Jazz Rock', 'Art Pop'], moods: ['Noir Chic', 'Dramatic', 'Velvet'], visualAffinities: ['style_gothic_dark', 'lighting_dark_noir'], animeDNAHints: ['Mystery', 'Psychological', 'Drama'], bpmBase: 112, energy: 0.72 },
+ { query: 'Suchmos', genres: ['Acid Jazz', 'Neo-Soul'], moods: ['Urban Groove', 'Noir Chic', 'Neon Night'], visualAffinities: ['lighting_dark_noir', 'style_modern_glossy'], animeDNAHints: ['Adult Cast', 'Music', 'Slice of Life'], bpmBase: 112, energy: 0.72 },
+ { query: 'SIRUP', genres: ['Neo-Soul', 'J-R&B'], moods: ['Velvet', 'Urban Groove', 'Nostalgic Night'], visualAffinities: ['style_modern_glossy', 'tone_warm'], animeDNAHints: ['Romance', 'Adult Cast', 'Slice of Life'], bpmBase: 100, energy: 0.58 },
+ // Lo-Fi Jazz-Hop & Ambient / Classical
+ { query: 'Nujabes', genres: ['Lo-Fi Jazz-Hop', 'Instrumental Hip-Hop'], moods: ['Meditative', 'Warm Nostalgic', 'Rainy Chill'], visualAffinities: ['style_warm_nostalgic', 'style_painterly_watercolor'], animeDNAHints: ['Samurai', 'Historical', 'Iyashikei'], bpmBase: 90, energy: 0.4, instrumental: true },
+ { query: 'Uyama Hiroto', genres: ['Lo-Fi Jazz-Hop', 'Nu-Jazz'], moods: ['Warm Nostalgic', 'Meditative', 'Dreamy'], visualAffinities: ['style_painterly_watercolor', 'style_warm_nostalgic'], animeDNAHints: ['Iyashikei', 'Slice of Life', 'Drama'], bpmBase: 88, energy: 0.38, instrumental: true },
+ { query: 'DJ Okawari', genres: ['Lo-Fi Jazz-Hop', 'Piano Hip-Hop'], moods: ['Warm Nostalgic', 'Dreamy', 'Bittersweet'], visualAffinities: ['style_painterly_watercolor', 'palette_pastel'], animeDNAHints: ['Drama', 'Romance', 'Iyashikei'], bpmBase: 96, energy: 0.46, instrumental: true },
+ { query: 'Ryuichi Sakamoto', genres: ['Modern Classical', 'Ambient Piano'], moods: ['Melancholic', 'Meditative', 'Dramatic'], visualAffinities: ['style_painterly_watercolor', 'lighting_dark_noir'], animeDNAHints: ['Drama', 'Historical', 'Psychological'], bpmBase: 76, energy: 0.26, instrumental: true },
+ { query: 'Joe Hisaishi', genres: ['Modern Classical', 'Piano Orchestral'], moods: ['Warm Nostalgic', 'Sunlit', 'Dreamy'], visualAffinities: ['style_painterly_watercolor', 'lighting_bright_airy'], animeDNAHints: ['Fantasy', 'Adventure', 'Iyashikei'], bpmBase: 96, energy: 0.44, instrumental: true },
+ { query: 'Hiroshi Yoshimura', genres: ['Kankyo Ongaku', 'Ambient'], moods: ['Meditative', 'Dreamy', 'Rainy Chill'], visualAffinities: ['style_painterly_watercolor', 'palette_pastel'], animeDNAHints: ['Iyashikei', 'Sci-Fi', 'Slice of Life'], bpmBase: 72, energy: 0.18, instrumental: true },
+ // Shoegaze, Dream Pop & Math/Post-Rock
+ { query: 'Fishmans', genres: ['Dream Pop', 'Dub Pop'], moods: ['Dreamy', 'Nostalgic Night', 'Meditative'], visualAffinities: ['lighting_dark_noir', 'style_warm_nostalgic'], animeDNAHints: ['Slice of Life', 'Psychological', 'Iyashikei'], bpmBase: 84, energy: 0.42 },
+ { query: 'Kinoko Teikoku', genres: ['Shoegaze', 'Post-Rock'], moods: ['Melancholic', 'Cathartic', 'Noir Chic'], visualAffinities: ['style_gothic_dark', 'lighting_dark_noir'], animeDNAHints: ['Drama', 'Psychological', 'Coming of Age'], bpmBase: 116, energy: 0.68 },
+ { query: 'Hitsujibungaku', genres: ['Indie Rock', 'Shoegaze'], moods: ['Cathartic', 'Bittersweet', 'Neon Night'], visualAffinities: ['style_modern_glossy', 'lighting_dark_noir'], animeDNAHints: ['Drama', 'Coming of Age', 'Action'], bpmBase: 122, energy: 0.72 },
+ { query: 'toe', genres: ['Math Rock', 'Post-Rock'], moods: ['Cathartic', 'Warm Nostalgic', 'Melancholic'], visualAffinities: ['style_warm_nostalgic', 'style_painterly_watercolor'], animeDNAHints: ['Drama', 'Coming of Age', 'Music'], bpmBase: 124, energy: 0.72, instrumental: true },
+ { query: 'LITE', genres: ['Math Rock', 'Post-Rock'], moods: ['Energetic', 'Futuristic', 'Cathartic'], visualAffinities: ['style_modern_glossy', 'tone_neon'], animeDNAHints: ['Action', 'Sports', 'Sci-Fi'], bpmBase: 138, energy: 0.85, instrumental: true },
+ // Electronic, Technopop, House & Wagakki
+ { query: 'Yellow Magic Orchestra', genres: ['Technopop', 'Electronic'], moods: ['Futuristic', 'Energetic', 'Playful'], visualAffinities: ['style_cyberpunk_neon', 'tone_neon'], animeDNAHints: ['Sci-Fi', 'Mecha', 'Cyberpunk'], bpmBase: 132, energy: 0.82 },
+ { query: 'Mondo Grosso', genres: ['Electronic House', 'Acid Jazz'], moods: ['Neon Night', 'Noir Chic', 'Futuristic'], visualAffinities: ['style_cyberpunk_neon', 'lighting_dark_noir'], animeDNAHints: ['Cyberpunk', 'Sci-Fi', 'Mystery'], bpmBase: 122, energy: 0.76 },
+ { query: 'Perfume', genres: ['Technopop', 'Electro Pop'], moods: ['Futuristic', 'Euphoric', 'Neon Night'], visualAffinities: ['style_moe_vibrant', 'tone_neon'], animeDNAHints: ['Sci-Fi', 'Music', 'Idols (Female)'], bpmBase: 128, energy: 0.84 },
+ { query: 'WagakkiBand', genres: ['Wagakki Rock', 'J-Rock'], moods: ['Traditional', 'Epic', 'Energetic'], visualAffinities: ['dynamic_action', 'palette_vibrant'], animeDNAHints: ['Samurai', 'Historical', 'Action', 'Fantasy'], bpmBase: 146, energy: 0.9 },
+ // Modern J-Pop, J-Rock & Art-Pop
+ { query: 'Fujii Kaze', genres: ['J-Pop Soul', 'Neo-Kayokyoku'], moods: ['Velvet', 'Dramatic', 'Sunlit'], visualAffinities: ['style_modern_glossy', 'tone_warm'], animeDNAHints: ['Romance', 'Drama', 'Slice of Life'], bpmBase: 104, energy: 0.64 },
+ { query: 'Vaundy', genres: ['Indie Rock', 'J-Pop'], moods: ['Urban Groove', 'Nostalgic Night', 'Bittersweet'], visualAffinities: ['style_modern_glossy', 'tone_warm'], animeDNAHints: ['Romance', 'Coming of Age', 'Action'], bpmBase: 126, energy: 0.74 },
+ { query: 'ZUTOMAYO', genres: ['J-Rock', 'Electro Funk'], moods: ['Energetic', 'Neon Night', 'Cathartic'], visualAffinities: ['style_cyberpunk_neon', 'style_moe_vibrant'], animeDNAHints: ['Action', 'Drama', 'Psychological'], bpmBase: 136, energy: 0.86 },
+ { query: 'Yorushika', genres: ['J-Rock', 'Indie Pop'], moods: ['Sunlit', 'Warm Nostalgic', 'Bittersweet'], visualAffinities: ['lighting_bright_airy', 'style_warm_nostalgic'], animeDNAHints: ['Coming of Age', 'Romance', 'School'], bpmBase: 142, energy: 0.78 },
+ { query: 'King Gnu', genres: ['Tokyo New Mixture', 'Acid Jazz Rock'], moods: ['Dramatic', 'Noir Chic', 'Melancholic'], visualAffinities: ['lighting_dark_noir', 'style_gothic_dark'], animeDNAHints: ['Mystery', 'Drama', 'Thriller'], bpmBase: 112, energy: 0.76 },
+];
+
+const CAMELOT_WHEEL = ['1A', '2A', '3A', '4A', '5A', '6A', '7A', '8A', '9A', '10A', '11A', '12A', '1B', '2B', '3B', '4B', '5B', '6B', '7B', '8B', '9B', '10B', '11B', '12B'];
+
+/** Fetch a large, multi-genre Japanese music catalog from iTunes JP Search API across 36 scenes/artists. */
+export async function fetchDiverseJapaneseMusicCatalog(options?: {
+ limitPerScene?: number;
+ timeoutMs?: number;
+ targetGenresFilter?: string[];
+}): Promise<SeedTrack[]> {
+ const limitPerScene = Math.min(50, Math.max(8, options?.limitPerScene ?? 35));
+ const timeoutMs = options?.timeoutMs ?? 25000;
+
+ let scenes = OTO_SCENE_QUERIES;
+ if (options?.targetGenresFilter && options.targetGenresFilter.length > 0) {
+  const filterSet = new Set(options.targetGenresFilter.map(g => g.toLowerCase()));
+  const matched = OTO_SCENE_QUERIES.filter(s => s.genres.some(g => filterSet.has(g.toLowerCase())));
+  if (matched.length >= 4) scenes = matched.slice(0, 10);
+ }
+
+ const ctrl = new AbortController();
+ const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+ const byKey = new Map<string, SeedTrack>();
+
+ try {
+  for (let i = 0; i < scenes.length; i += 4) {
+   const batch = scenes.slice(i, i + 4);
+   const settled = await Promise.allSettled(
+    batch.map(async spec => {
+     const url = `https://itunes.apple.com/search?term=${encodeURIComponent(spec.query)}&country=JP&media=music&entity=song&limit=${limitPerScene}`;
+     const res = await fetch(url, { signal: ctrl.signal });
+     if (!res.ok) return [];
+     const json = await res.json() as { results?: any[] };
+     return (json?.results ?? []).map(r => ({ r, spec }));
+    })
+   );
+
+   for (const res of settled) {
+    if (res.status !== 'fulfilled') continue;
+    for (const { r, spec } of res.value) {
+     if (!r?.trackId || !r?.trackName || !r?.artistName || !r?.previewUrl) continue;
+     // Skip karaoke / off-vocal duplicates unless the track itself is instrumental
+     if (/off[\s-]*vocal|karaoke|instrumental\s+ver/i.test(String(r.trackName))) continue;
+     const dedup = `${String(r.artistName).toLowerCase()}::${String(r.trackName).toLowerCase()}`;
+     if (byKey.has(dedup)) continue;
+
+     const year = r.releaseDate && /^\d{4}/.test(r.releaseDate) ? Number(r.releaseDate.slice(0, 4)) : 2020;
+     const era = year < 1980 ? '1970s' : year < 1990 ? '1980s' : year < 2000 ? '1990s' : year < 2010 ? '2000s' : year < 2020 ? '2010s' : '2020s';
+     const trackNum = Number(r.trackId);
+     const bpmJitter = (trackNum % 15) - 7; // ±7 BPM natural variation around scene baseline
+     const bpm = Math.max(66, Math.min(182, spec.bpmBase + bpmJitter));
+     const camelotKey = CAMELOT_WHEEL[trackNum % CAMELOT_WHEEL.length];
+     const artworkUrl = r.artworkUrl100 ? String(r.artworkUrl100).replace('100x100bb', '600x600bb') : '';
+     const genres = [...new Set([...spec.genres, r.primaryGenreName ? String(r.primaryGenreName) : ''].filter(Boolean))].slice(0, 3);
+
+     byKey.set(dedup, {
+      id: `oto-itunes-${trackNum}`,
+      title: String(r.trackName),
+      artist: String(r.artistName),
+      album: String(r.collectionName || 'Single'),
+      year,
+      itunesQuery: `${r.artistName} ${r.trackName}`,
+      isInstrumental: Boolean(spec.instrumental),
+      musicGenres: genres,
+      moods: spec.moods,
+      era,
+      bpmFeel: `${bpm} BPM`,
+      camelotKey,
+      energy: spec.energy,
+      visualAffinities: spec.visualAffinities,
+      animeDNAHints: spec.animeDNAHints,
+      culturalStory: `Tác phẩm ${genres[0]} (${year}) trong hệ sinh thái ${spec.query} của âm nhạc Nhật Bản.`,
+      songMeaning: null,
+      previewUrl: String(r.previewUrl),
+      artworkUrl,
+      appleMusicUrl: r.trackViewUrl ? String(r.trackViewUrl) : undefined,
+     });
+    }
+   }
+  }
+  return [...byKey.values()];
+ } catch {
+  return [...byKey.values()];
+ } finally {
+  clearTimeout(timer);
+ }
+}
+
+export async function upsertOtoTracks(db: pg.Pool, tracks: SeedTrack[]): Promise<number> {
+ if (tracks.length === 0) return 0;
+ let count = 0;
+ for (const t of tracks) {
+  const bpm = parseBpmFromFeel(t.bpmFeel);
+  await db.query(
+   `INSERT INTO oto_tracks(
+     id, title, artist, album, year, music_genres, moods, era, bpm_feel, bpm, camelot_key, energy,
+     visual_affinities, anime_dna_hints, cultural_story, song_meaning, is_instrumental,
+     preview_url, artwork_url, apple_music_url, source, updated_at
+   ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'itunes-jp',NOW())
+   ON CONFLICT (id) DO UPDATE SET
+     title=EXCLUDED.title,
+     artist=EXCLUDED.artist,
+     album=EXCLUDED.album,
+     year=EXCLUDED.year,
+     music_genres=EXCLUDED.music_genres,
+     moods=EXCLUDED.moods,
+     era=EXCLUDED.era,
+     bpm_feel=EXCLUDED.bpm_feel,
+     bpm=EXCLUDED.bpm,
+     camelot_key=EXCLUDED.camelot_key,
+     energy=EXCLUDED.energy,
+     preview_url=COALESCE(NULLIF(EXCLUDED.preview_url, ''), oto_tracks.preview_url),
+     artwork_url=COALESCE(NULLIF(EXCLUDED.artwork_url, ''), oto_tracks.artwork_url),
+     apple_music_url=COALESCE(EXCLUDED.apple_music_url, oto_tracks.apple_music_url),
+     updated_at=NOW()`,
+   [
+    t.id, t.title, t.artist, t.album, t.year, t.musicGenres, t.moods, t.era, t.bpmFeel, bpm,
+    t.camelotKey ?? '8A', t.energy ?? 0.6, t.visualAffinities, t.animeDNAHints,
+    t.culturalStory, t.songMeaning, Boolean(t.isInstrumental),
+    t.previewUrl ?? null, t.artworkUrl ?? '', t.appleMusicUrl ?? null,
+   ]
+  );
+  count++;
+ }
+ return count;
+}
+
+export async function loadOtoTracksFromDb(db: pg.Pool): Promise<SeedTrack[]> {
+ const r = await db.query(
+  `SELECT id, title, artist, album, year, music_genres, moods, era, bpm_feel, bpm, camelot_key, energy,
+          visual_affinities, anime_dna_hints, cultural_story, song_meaning, is_instrumental,
+          preview_url, artwork_url, apple_music_url
+   FROM oto_tracks
+   ORDER BY year DESC, id ASC
+   LIMIT 1200`
+ );
+ return r.rows.map((x: any) => ({
+  id: String(x.id),
+  title: String(x.title || ''),
+  artist: String(x.artist || ''),
+  album: String(x.album || ''),
+  year: Number(x.year || 2020),
+  itunesQuery: `${x.artist} ${x.title}`,
+  isInstrumental: Boolean(x.is_instrumental),
+  musicGenres: Array.isArray(x.music_genres) ? x.music_genres.map(String) : [],
+  moods: Array.isArray(x.moods) ? x.moods.map(String) : [],
+  era: String(x.era || '2020s'),
+  bpmFeel: String(x.bpm_feel || `${Number(x.bpm || 112)} BPM`),
+  camelotKey: String(x.camelot_key || '8A'),
+  energy: Number(x.energy ?? 0.6),
+  visualAffinities: Array.isArray(x.visual_affinities) ? x.visual_affinities.map(String) : [],
+  animeDNAHints: Array.isArray(x.anime_dna_hints) ? x.anime_dna_hints.map(String) : [],
+  culturalStory: String(x.cultural_story || ''),
+  songMeaning: x.song_meaning ? String(x.song_meaning) : null,
+  previewUrl: x.preview_url ? String(x.preview_url) : null,
+  artworkUrl: x.artwork_url ? String(x.artwork_url) : '',
+  appleMusicUrl: x.apple_music_url ? String(x.apple_music_url) : undefined,
+  fromDb: true,
+ }));
+}
+
 const previewCache = new Map<string, { previewUrl: string | null; artworkUrl: string; appleMusicUrl?: string }>();
 const youtubeCache = new Map<string, string | null>();
 const lyricsCache = new Map<string, { lyrics: string | null; source: string | null }>();
@@ -556,8 +966,36 @@ export interface OtoLyricsResult {
 }
 
 /** Fetch song lyrics on-demand via LRCLIB public API (no key, single attempt, cached). */
-export async function fetchOtoTrackLyrics(trackId: string): Promise<OtoLyricsResult | null> {
- const seed = OTO_CATALOG.find(x => x.id === trackId);
+export async function fetchOtoTrackLyrics(trackId: string, db?: pg.Pool | null): Promise<OtoLyricsResult | null> {
+ let seed: SeedTrack | undefined = OTO_CATALOG.find(x => x.id === trackId);
+ if (!seed && db) {
+  try {
+   const r = await db.query(
+    'SELECT id, title, artist, is_instrumental, song_meaning FROM oto_tracks WHERE id = $1',
+    [trackId]
+   );
+   if (r.rowCount) {
+    const x = r.rows[0];
+    seed = {
+     id: String(x.id),
+     title: String(x.title),
+     artist: String(x.artist),
+     album: '',
+     year: 2020,
+     itunesQuery: `${x.artist} ${x.title}`,
+     isInstrumental: Boolean(x.is_instrumental),
+     musicGenres: [],
+     moods: [],
+     era: '2020s',
+     bpmFeel: '112 BPM',
+     visualAffinities: [],
+     animeDNAHints: [],
+     culturalStory: '',
+     songMeaning: x.song_meaning ? String(x.song_meaning) : null,
+    };
+   }
+  } catch {}
+ }
  if (!seed) return null;
  if (seed.isInstrumental) {
   return {
@@ -656,12 +1094,58 @@ async function resolveYoutubeIds(tracks: SeedTrack[]): Promise<void> {
 }
 
 export async function buildOtoBridge(input: {
+ db?: pg.Pool | null;
  topGenres: string[];
  topThemes: string[];
  topVisual: string[];
  feedback: DomainFeedbackRow[];
 }): Promise<OtoBridgeResponse> {
  const { targetMoods, targetMusicGenres } = mapAnimeDnaToMusicVibe(input.topGenres, input.topThemes, input.topVisual);
+
+ // Load expanded real Japanese tracks from PostgreSQL `oto_tracks` and merge with 66 hand-curated tracks
+ let dbTracks: SeedTrack[] = [];
+ if (input.db) {
+  try {
+   dbTracks = await loadOtoTracksFromDb(input.db);
+   if (dbTracks.length < 80) {
+    const expanded = await fetchDiverseJapaneseMusicCatalog({
+     limitPerScene: 20,
+     timeoutMs: 9000,
+     targetGenresFilter: targetMusicGenres,
+    });
+    if (expanded.length > 0) {
+     await upsertOtoTracks(input.db, expanded).catch(() => {});
+     dbTracks = await loadOtoTracksFromDb(input.db);
+    }
+   }
+  } catch {
+   dbTracks = [];
+  }
+ }
+
+ const mergedPool: SeedTrack[] = [];
+ const seenIds = new Set<string>();
+ const seenTitleArtist = new Set<string>();
+ for (const t of OTO_CATALOG) {
+  seenIds.add(t.id);
+  seenTitleArtist.add(`${t.artist.toLowerCase()}::${t.title.toLowerCase()}`);
+  mergedPool.push(t);
+ }
+ for (const t of dbTracks) {
+  const ta = `${t.artist.toLowerCase()}::${t.title.toLowerCase()}`;
+  if (seenIds.has(t.id) || seenTitleArtist.has(ta)) continue;
+  seenIds.add(t.id);
+  seenTitleArtist.add(ta);
+  if (t.previewUrl) {
+   previewCache.set(t.id, {
+    previewUrl: t.previewUrl,
+    artworkUrl: t.artworkUrl ?? '',
+    appleMusicUrl: t.appleMusicUrl,
+   });
+  }
+  mergedPool.push(t);
+ }
+ const seedById = new Map(mergedPool.map(t => [t.id, t]));
 
  // Live feedback state
  const latest = new Map<string, DomainFeedbackRow>();
@@ -687,7 +1171,7 @@ export async function buildOtoBridge(input: {
   else if (fb.action === 'pass') passes++;
   else listened++;
   const delta = fb.action === 'want' ? 1.3 : fb.action === 'listened' ? 0.6 : -0.9;
-  const seed = OTO_CATALOG.find(x => x.id === fb.itemId);
+  const seed = seedById.get(fb.itemId);
   if (seed) {
    for (const g of seed.musicGenres) bump(gW, gC, g, delta);
    for (const m of seed.moods) bump(mW, mC, m, delta);
@@ -703,8 +1187,8 @@ export async function buildOtoBridge(input: {
  const targetMoodSet = new Set(targetMoods.map(s => s.toLowerCase()));
  const targetGenreSet = new Set(targetMusicGenres.map(s => s.toLowerCase()));
 
- // Score every track by Vibe-to-Sound affinity + live Oto feedback
- const scoredRaw = OTO_CATALOG.map(t => {
+ // Score every track in the merged catalog by Vibe-to-Sound affinity + live Oto feedback
+ const scoredRaw = mergedPool.map(t => {
   const visHits = t.visualAffinities.filter(v => visualSet.has(v.toLowerCase()));
   const dnaHits = t.animeDNAHints.filter(d => animeTagSet.has(d.toLowerCase()));
   const moodHits = t.moods.filter(m => targetMoodSet.has(m.toLowerCase()));
@@ -732,26 +1216,35 @@ export async function buildOtoBridge(input: {
   return { seed: t, matchScore, matchedSignals, explanation };
  }).sort((a, b) => b.matchScore - a.matchScore);
 
- // Enrich top tracks not yet in previewCache with real iTunes 30s audio previews & YouTube video embeds
- const needPreview = scoredRaw
-  .filter(x => !previewCache.has(x.seed.id))
-  .slice(0, 8)
-  .map(x => x.seed);
+ // Enrich top 18 highest-scored hand-curated tracks not yet in previewCache immediately, warm remaining curated tracks in background
+ const uncachedRanked = scoredRaw.filter(x => !x.seed.fromDb && !previewCache.has(x.seed.id)).map(x => x.seed);
+ const immediateNeed = uncachedRanked.slice(0, 18);
+ const deferredNeed = uncachedRanked.slice(18);
  const topSeedSlice = scoredRaw.slice(0, 8).map(x => x.seed);
  await Promise.all([
-  needPreview.length > 0
-   ? enrichWithItunesPreview(needPreview).then(fetched => {
-      for (const [id, info] of fetched) previewCache.set(id, info);
-     })
-   : Promise.resolve(),
+  (async () => {
+   for (let i = 0; i < immediateNeed.length; i += 6) {
+    const batch = immediateNeed.slice(i, i + 6);
+    const fetched = await enrichWithItunesPreview(batch);
+    for (const [id, info] of fetched) previewCache.set(id, info);
+   }
+  })(),
   resolveYoutubeIds(topSeedSlice),
  ]);
+ if (deferredNeed.length > 0 && immediateNeed.some(s => previewCache.has(s.id))) {
+  warmRemainingPreviewsInBackground(deferredNeed);
+ }
 
  const allTracks: OtoTrack[] = scoredRaw.map(({ seed, matchScore, matchedSignals, explanation }) => {
   const pv = previewCache.get(seed.id);
   const ytId = youtubeCache.get(seed.id) ?? null;
   const lyr = lyricsCache.get(seed.id);
   const q = encodeURIComponent(`${seed.artist} ${seed.title}`);
+  const harmonic = seed.camelotKey && seed.energy !== undefined
+   ? { camelotKey: seed.camelotKey, energy: seed.energy }
+   : (TRACK_HARMONIC_META[seed.id] ?? { camelotKey: '8A', energy: 0.58 });
+  const bpm = parseBpmFromFeel(seed.bpmFeel);
+  const previewUrl = pv?.previewUrl ?? null;
   return {
    id: seed.id,
    title: seed.title,
@@ -762,6 +1255,9 @@ export async function buildOtoBridge(input: {
    moods: seed.moods,
    era: seed.era,
    bpmFeel: seed.bpmFeel,
+   bpm,
+   camelotKey: harmonic.camelotKey,
+   energy: harmonic.energy,
    visualAffinities: seed.visualAffinities,
    animeDNAHints: seed.animeDNAHints,
    culturalStory: seed.culturalStory,
@@ -769,7 +1265,8 @@ export async function buildOtoBridge(input: {
    isInstrumental: Boolean(seed.isInstrumental),
    lyrics: lyr?.lyrics ?? null,
    lyricsSource: seed.isInstrumental ? 'Instrumental' : (lyr?.source ?? null),
-   previewUrl: pv?.previewUrl ?? null,
+   previewUrl,
+   streamUrl: previewUrl ? `/api/musubi/oto/stream?url=${encodeURIComponent(previewUrl)}` : null,
    artworkUrl: pv?.artworkUrl ?? '',
    appleMusicUrl: pv?.appleMusicUrl,
    youtubeId: ytId,
@@ -787,8 +1284,15 @@ export async function buildOtoBridge(input: {
   [...m.entries()].filter(([, v]) => v > 0.05).map(([name, score]) => ({ name, score: Number(score.toFixed(2)), count: c.get(name) ?? 0 })).sort((a, b) => b.score - a.score).slice(0, limit);
 
  const hasAnyPreview = allTracks.some(t => Boolean(t.previewUrl));
+ const genrePool = new Set<string>();
+ for (const t of allTracks) for (const g of t.musicGenres) genrePool.add(g);
  return {
-  source: hasAnyPreview ? 'itunes+vibe' : 'vibe-catalog',
+  source: dbTracks.length > 0 ? 'postgres+itunes' : (hasAnyPreview ? 'itunes+vibe' : 'vibe-catalog'),
+  catalogStats: {
+   totalCount: allTracks.length,
+   withPreviewCount: allTracks.filter(t => Boolean(t.previewUrl)).length,
+   genreCount: genrePool.size,
+  },
   dna: {
    topGenres: input.topGenres.slice(0, 6),
    topThemes: input.topThemes.slice(0, 6),

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
+import { InlineConceptProgress } from './ConceptProgressBar';
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -36,7 +37,8 @@ import {
   type YomiItem,
   type YomiReview,
 } from '@animatch/shared';
-import { OtoMatchView, PlayMatchView, TabiMatchView } from './MusubiDomains';
+import { PlayMatchView, TabiMatchView } from './MusubiDomains';
+import { OtoMatchOrbit as OtoMatchView } from './OtoMatchOrbit';
 import {
   MusubiSwipeCardStack,
   applyOptimisticRadarAxes,
@@ -1196,7 +1198,7 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
                       ? 'Cached'
                       : data?.source === 'offline-fallback'
                       ? 'Offline'
-                      : 'Loading'}
+                      : 'Weaving'}
                   </span>
                 </div>
               </div>
@@ -1259,7 +1261,10 @@ export function MusubiPortal({ apiFetch, displayName, onExit }: MusubiPortalProp
                   {loading ? (
                     <div className="musubi-loading">
                       <Compass size={22} strokeWidth={1.5} className="spin-slow" />
-                      <p>Đang chạy Cross-Domain Collaborative Filtering &amp; tải Reader Reviews từ AniList…</p>
+                      <InlineConceptProgress
+                        gerund="Weaving"
+                        caption="Đang chạy Cross-Domain Collaborative Filtering & tải Reader Reviews từ AniList…"
+                      />
                     </div>
                   ) : viewMode === 'swipe' ? (
                     <YomiSwipeStage

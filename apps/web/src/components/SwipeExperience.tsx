@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react';
 import { BookmarkPlus, Check, ChevronDown, ExternalLink, Eye, Heart, Play, RotateCcw, Star, Tv, X } from 'lucide-react';
+import { InlineConceptProgress } from './ConceptProgressBar';
+import { trackApiCall } from '../lib/apiProgress';
 import {
   formatVisualStyleTag,
   getAnimeVisualStyles,
@@ -245,8 +247,9 @@ export function Trailer({
     let live = true;
     setFetchedMedia(null);
     setFetchedLoading(true);
-    fetch(`/api/anime/${animeId}/media`)
-      .then((r) => (r.ok ? r.json() : null))
+    trackApiCall(`/api/anime/${animeId}/media`, () =>
+      fetch(`/api/anime/${animeId}/media`).then((r) => (r.ok ? r.json() : null))
+    )
       .then((d) => {
         if (live) setFetchedMedia(d);
       })
@@ -268,7 +271,7 @@ export function Trailer({
         <b>YOUTUBE TRAILER</b>
       </div>
       {loading ? (
-        <p className="muted">Đang tìm trailer…</p>
+        <InlineConceptProgress gerund="Tracing" caption="Đang tìm trailer…" compact />
       ) : id ? (
         <>
           <div className="trailer-frame">
@@ -332,7 +335,7 @@ function StreamingChannels({
   return (
     <div className="streaming-section">
       {loading ? (
-        <p className="muted">Đang tìm kênh phát sóng chính thống từ AniList &amp; MyAnimeList…</p>
+        <InlineConceptProgress gerund="Tracing" caption="Đang tìm kênh phát sóng chính thống từ AniList & MyAnimeList…" compact />
       ) : links.length > 0 ? (
         <>
           <p className="streaming-note">
@@ -401,8 +404,9 @@ export function AnimeDetailScreen({
     let live = true;
     setMedia(null);
     setMediaLoading(true);
-    fetch(`/api/anime/${anime.id}/media`)
-      .then((r) => (r.ok ? r.json() : null))
+    trackApiCall(`/api/anime/${anime.id}/media`, () =>
+      fetch(`/api/anime/${anime.id}/media`).then((r) => (r.ok ? r.json() : null))
+    )
       .then((d) => {
         if (live) setMedia(d);
       })

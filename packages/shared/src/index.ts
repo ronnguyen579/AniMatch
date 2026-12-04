@@ -160,6 +160,9 @@ export type OtoAction = 'want' | 'pass' | 'listened';
  moods:string[];
  era:string;
  bpmFeel:string;
+ bpm:number;
+ camelotKey?:string;
+ energy?:number;
  visualAffinities:string[];
  animeDNAHints:string[];
  culturalStory:string;
@@ -168,6 +171,7 @@ export type OtoAction = 'want' | 'pass' | 'listened';
  lyrics?:string|null;
  lyricsSource?:string|null;
  previewUrl:string|null;
+ streamUrl?:string|null;
  artworkUrl:string;
  appleMusicUrl?:string;
  youtubeId?:string|null;
@@ -179,7 +183,12 @@ export type OtoAction = 'want' | 'pass' | 'listened';
  explanation:string;
 }
 export interface OtoBridgeResponse {
- source:'itunes+vibe'|'vibe-catalog';
+ source:'postgres+itunes'|'itunes+vibe'|'vibe-catalog';
+ catalogStats?:{
+  totalCount:number;
+  withPreviewCount:number;
+  genreCount:number;
+ };
  dna:{
   topGenres:string[];
   topThemes:string[];
@@ -195,21 +204,73 @@ export interface OtoBridgeResponse {
 }
 
 export type PlayAction = 'want' | 'pass' | 'played';
+export type PlayLengthBucket = 'any' | 'short' | 'medium' | 'long';
+export interface PlayInteractiveTuning {
+ nicheLevel:number;
+ recencyLevel:number;
+ lengthBucket:PlayLengthBucket;
+ dnaWeight:number;
+ seedIds:string[];
+ collectionId:string|null;
+}
+export interface PlayReviewAxes {
+ story:number;
+ art:number;
+ ost:number;
+ pacing:number;
+}
+export interface PlayReview {
+ id:string;
+ vnId:string;
+ author:string;
+ recommended:boolean;
+ score:number;
+ hoursPlayed?:number|null;
+ helpfulCount?:number;
+ reviewLength?:'Short'|'Medium'|'Long';
+ sourceUrl?:string;
+ axes?:PlayReviewAxes;
+ summary:string;
+ hasSpoiler?:boolean;
+ source:'Steam'|'VNDB'|'Community';
+ createdAt?:string;
+}
+export interface PlayNicheCollection {
+ id:string;
+ title:string;
+ curator:string;
+ curatorTag:string;
+ description:string;
+ nicheTags:string[];
+ itemIds:string[];
+ isUserOwned?:boolean;
+ sourceKind?:'animatch'|'vndb-ulist';
+ sourceUrl?:string;
+ matchScore?:number;
+ overlapCount?:number;
+}
 export interface PlayVnItem {
  id:string;
  title:string;
  titleOriginal?:string;
  year:number|null;
  score:number|null;
+ voteCount:number;
+ lengthCode:number;
  lengthLabel:string;
  platforms:string[];
  genres:string[];
  themes:string[];
+ developers?:string[];
+ olang?:string;
+ hasVietnamese?:boolean;
  hook:string;
  synopsis:string;
  imageUrl:string;
+ heroImageUrl:string;
  screenshots:Array<{url:string;thumbnail:string}>;
  vndbUrl:string;
+ steamAppId?:number|null;
  storeUrl?:string;
  trailerYoutubeId?:string|null;
  trailerEmbedUrl?:string|null;
@@ -217,16 +278,124 @@ export interface PlayVnItem {
  matchScore:number;
  matchedTags:string[];
  explanation:string;
+ popularityTier:'mainstream'|'cult'|'niche';
+ reviews:PlayReview[];
+ reviewSummary:{
+  positiveRatio:number|null;
+  totalCount:number;
+  highlights:string[];
+ };
+ collectionIds:string[];
+ crossCollectionBoost?:{
+  score:number;
+  viaCollections:string[];
+ };
 }
 export interface PlayBridgeResponse {
- source:'vndb'|'cache'|'offline-fallback';
+ source:'postgres'|'vndb'|'cache'|'empty';
  warning:string|null;
+ catalogStats?:{
+  totalCount:number;
+  mainstreamCount:number;
+  cultCount:number;
+  nicheCount:number;
+  vietnameseCount:number;
+  indieNonJpCount:number;
+ };
  dna:{topGenres:string[];topThemes:string[];topVisual:string[]};
  feedbackStats:{wants:number;passes:number;played:number;total:number};
  radar:{genres:YomiRadarAxis[];themes:YomiRadarAxis[];lengths:YomiRadarAxis[]};
  deck:PlayVnItem[];
  allItems:PlayVnItem[];
  saved:Array<{id:string;action:PlayAction;title:string;lengthLabel:string;genres:string[]}>;
+ collections:PlayNicheCollection[];
+ tuningDefaults:PlayInteractiveTuning;
+}
+export interface PlaySystemSpecLines {
+ os?:string;
+ processor?:string;
+ memory?:string;
+ graphics?:string;
+ directx?:string;
+ storage?:string;
+ sound?:string;
+ notes?:string;
+ rawLines:string[];
+}
+export interface PlayVnRelease {
+ id:string;
+ title:string;
+ released:string|null;
+ platforms:string[];
+ languages:string[];
+ voiced:string|null;
+ engine:string|null;
+ minAge:number|null;
+ freeware:boolean;
+ developers:string[];
+ publishers:string[];
+ storeUrl?:string;
+}
+export interface PlayVnStaffMember {
+ name:string;
+ original?:string;
+ role:string;
+ note?:string|null;
+}
+export interface PlayVnRelation {
+ id:string;
+ title:string;
+ relation:string;
+ official:boolean;
+}
+export interface PlayVnDetail {
+ id:string;
+ title:string;
+ titleOriginal?:string;
+ aliases:string[];
+ released:string|null;
+ year:number|null;
+ score:number|null;
+ voteCount:number;
+ lengthLabel:string;
+ lengthMinutes:number|null;
+ lengthVotes:number;
+ olang:string;
+ languages:string[];
+ platforms:string[];
+ synopsis:string;
+ imageUrl:string;
+ heroImageUrl:string;
+ screenshots:Array<{url:string;thumbnail:string}>;
+ developers:string[];
+ publishers:string[];
+ franchise?:string|null;
+ engines:string[];
+ voicedLabel:string|null;
+ minAge:number|null;
+ freeware:boolean;
+ staff:PlayVnStaffMember[];
+ relations:PlayVnRelation[];
+ tags:Array<{name:string;category:string;rating:number;spoiler:number}>;
+ releases:PlayVnRelease[];
+ extlinks:Array<{label:string;url:string}>;
+ vndbUrl:string;
+ steamAppId:number|null;
+ storeUrl?:string;
+ systemRequirements:{
+  source:'steam-store'|'steamcmd+vndb'|'vndb-only';
+  minimum:PlaySystemSpecLines|null;
+  recommended:PlaySystemSpecLines|null;
+  installSizeGb:number|null;
+  osList:string[];
+  controllerSupport:string|null;
+  steamDeckStatus:string|null;
+  steamReviewPercent:number|null;
+  note:string|null;
+ };
+ reviews:PlayReview[];
+ totalAvailableReviews:number;
+ reviewSummary:PlayVnItem['reviewSummary'];
 }
 
 export type TabiAction = 'want' | 'pass' | 'visited';
@@ -377,3 +546,6 @@ export function extractEnrichedThemes(rawThemes?:string,anilistTagsJson?:string,
   .slice(0,12);
  return dedupe([...base,...aniTags]).slice(0,maxThemes);
 }
+
+export * from './playRecommender.js';
+export * from './otoFlow.js';

@@ -9,15 +9,34 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AniMatchEngine, bayesianQuality, computeTasteSignals, MODE_WEIGHTS } from '@animatch/engine';
 import {buildTitleIndex,datasetMissing,sequelHint,titlePrerequisites} from './franchiseGate.js';
-import type { Anime, Profile, Action, YomiAction, YomiFormat, YomiReview } from '@animatch/shared';
+import type { Anime, Profile, Action, YomiAction, YomiFormat, YomiReview, PlayReview, PlayNicheCollection } from '@animatch/shared';
 import { z } from 'zod';
 import { getAnimeMedia } from './media.js';
 import { fetchFranchiseRelations, isPrerequisiteRelation, missingPrequels, type Relation } from './anilist.js';
 import { loadVisualEmbeddingsFromDisk } from './visualEmbeddings.js';
 import { buildCatalogOptions, queryCatalog } from './catalog.js';
 import { buildYomiBridge, extractAnimeTasteDna } from './musubi.js';
-import { buildOtoBridge, fetchOtoTrackLyrics, type DomainFeedbackRow } from './oto.js';
-import { buildPlayBridge, resolvePlayTrailer } from './play.js';
+import {
+ buildOtoBridge,
+ discoverItunesJpTracks,
+ fetchDiverseJapaneseMusicCatalog,
+ fetchOtoTrackLyrics,
+ fetchOtoTrackPreview,
+ isAllowedOtoAudioUrl,
+ upsertOtoTracks,
+ type DomainFeedbackRow,
+} from './oto.js';
+import {
+ buildPlayBridge,
+ enrichVndbReleaseLinks,
+ fetchDiverseVndbCatalog,
+ fetchPlayVnDetail,
+ fetchVndbUserLabels,
+ fetchVndbUserShelfItems,
+ getPlayItemReviews,
+ resolvePlayTrailer,
+ upsertVisualNovels,
+} from './play.js';
 import { buildTabiBridge } from './tabi.js';
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL, max:10});
 const app=Fastify({logger:true,bodyLimit:1024*128});
@@ -57,6 +76,13 @@ await db.query("CREATE TABLE IF NOT EXISTS musubi_yomi_cache (cache_key TEXT PRI
 await db.query("CREATE TABLE IF NOT EXISTS musubi_yomi_feedback (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, yomi_id INTEGER NOT NULL CHECK (yomi_id > 0), action TEXT NOT NULL CHECK (action IN ('want','pass','read')), format TEXT NOT NULL DEFAULT 'MANGA', title TEXT NOT NULL DEFAULT '', genres TEXT[] NOT NULL DEFAULT '{}', themes TEXT[] NOT NULL DEFAULT '{}', image_url TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
 await db.query("CREATE TABLE IF NOT EXISTS musubi_yomi_reviews (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, yomi_id INTEGER NOT NULL CHECK (yomi_id > 0), author_name TEXT NOT NULL DEFAULT 'Reader', score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 100), summary TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
 await db.query("CREATE TABLE IF NOT EXISTS musubi_domain_feedback (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, domain TEXT NOT NULL CHECK (domain IN ('oto','play','tabi')), item_id TEXT NOT NULL, action TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', tags TEXT[] NOT NULL DEFAULT '{}', meta JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_play_reviews (id BIGSERIAL PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, vn_id TEXT NOT NULL, author_name TEXT NOT NULL DEFAULT 'Player', recommended BOOLEAN NOT NULL DEFAULT true, score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 100), hours_played INTEGER, axes JSONB NOT NULL DEFAULT '{}'::jsonb, summary TEXT NOT NULL, has_spoiler BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS visual_novels (id TEXT PRIMARY KEY, title TEXT NOT NULL, title_original TEXT NOT NULL DEFAULT '', year INTEGER, score DOUBLE PRECISION, vote_count INTEGER NOT NULL DEFAULT 0, length_code INTEGER NOT NULL DEFAULT 3, length_label TEXT NOT NULL DEFAULT 'Medium (10–30h)', platforms TEXT[] NOT NULL DEFAULT '{}', genres TEXT[] NOT NULL DEFAULT '{}', themes TEXT[] NOT NULL DEFAULT '{}', developers TEXT[] NOT NULL DEFAULT '{}', olang TEXT NOT NULL DEFAULT 'ja', has_vietnamese BOOLEAN NOT NULL DEFAULT false, hook TEXT NOT NULL DEFAULT '', synopsis TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', hero_image_url TEXT NOT NULL DEFAULT '', screenshots JSONB NOT NULL DEFAULT '[]'::jsonb, vndb_url TEXT NOT NULL DEFAULT '', steam_app_id INTEGER, store_url TEXT NOT NULL DEFAULT '', nsfw BOOLEAN NOT NULL DEFAULT false, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_play_review_cache (vn_id TEXT PRIMARY KEY, reviews JSONB NOT NULL DEFAULT '[]'::jsonb, total_available INTEGER NOT NULL DEFAULT 0, fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS oto_tracks (id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL DEFAULT '', year INTEGER NOT NULL DEFAULT 2020, music_genres TEXT[] NOT NULL DEFAULT '{}', moods TEXT[] NOT NULL DEFAULT '{}', era TEXT NOT NULL DEFAULT '2020s', bpm_feel TEXT NOT NULL DEFAULT '112 BPM', bpm INTEGER NOT NULL DEFAULT 112, camelot_key TEXT NOT NULL DEFAULT '8A', energy DOUBLE PRECISION NOT NULL DEFAULT 0.6, visual_affinities TEXT[] NOT NULL DEFAULT '{}', anime_dna_hints TEXT[] NOT NULL DEFAULT '{}', cultural_story TEXT NOT NULL DEFAULT '', song_meaning TEXT, is_instrumental BOOLEAN NOT NULL DEFAULT false, preview_url TEXT, artwork_url TEXT NOT NULL DEFAULT '', apple_music_url TEXT, source TEXT NOT NULL DEFAULT 'itunes-jp', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("CREATE TABLE IF NOT EXISTS musubi_play_collections (id TEXT PRIMARY KEY, profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, curator_name TEXT NOT NULL DEFAULT 'Curator', title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', niche_tags TEXT[] NOT NULL DEFAULT '{}', item_ids TEXT[] NOT NULL DEFAULT '{}', source_kind TEXT NOT NULL DEFAULT 'animatch', source_url TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await db.query("ALTER TABLE IF EXISTS musubi_play_collections ADD COLUMN IF NOT EXISTS source_kind TEXT NOT NULL DEFAULT 'animatch'");
+await db.query("ALTER TABLE IF EXISTS musubi_play_collections ADD COLUMN IF NOT EXISTS source_url TEXT NOT NULL DEFAULT ''");
 const rows=await db.query('SELECT * FROM anime ORDER BY id');
 const catalog=rows.rows.map(rowAnime);
 if(catalog.length===0){
@@ -423,20 +449,262 @@ app.get('/api/musubi/oto',async(req)=>{
  const p=getProfile(req),h=await history(p.id);
  const dna=extractAnimeTasteDna(p,h,engine.byId);
  const feedback=await loadDomainFeedback(p.id,'oto');
- return buildOtoBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,feedback});
+ return buildOtoBridge({db,topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,feedback});
+});
+app.post('/api/musubi/oto/sync',async(_req,reply)=>{
+ try{
+  const tracks=await fetchDiverseJapaneseMusicCatalog({limitPerScene:35,timeoutMs:35000});
+  const savedCount=await upsertOtoTracks(db,tracks);
+  return {ok:true,synced:savedCount};
+ }catch(e){
+  return reply.code(502).send({error:`Không thể đồng bộ nhạc Nhật từ iTunes JP: ${e instanceof Error?e.message:String(e)}`});
+ }
 });
 app.get('/api/musubi/oto/:id/lyrics',async(req,reply)=>{
  const id=String((req.params as any)?.id||'').trim();
  if(!id||id.length>120)return reply.code(400).send({error:'Invalid track id'});
- const result=await fetchOtoTrackLyrics(id);
+ const result=await fetchOtoTrackLyrics(id,db);
  if(!result)return reply.code(404).send({error:'Track not found'});
  return result;
+});
+app.get('/api/musubi/oto/:id/preview',async(req,reply)=>{
+ const id=String((req.params as any)?.id||'').trim();
+ if(!id||id.length>120)return reply.code(400).send({error:'Invalid track id'});
+ const result=await fetchOtoTrackPreview(id);
+ if(!result)return reply.code(404).send({error:'Track not found'});
+ return result;
+});
+app.get('/api/musubi/oto/discover',async(req,reply)=>{
+ const q=String((req.query as any)?.q||'').trim();
+ if(!q||q.length>80)return reply.code(400).send({error:'Nhập từ khóa nghệ sĩ hoặc dòng nhạc Nhật Bản (1–80 ký tự).'});
+ const tracks=await discoverItunesJpTracks(q,14);
+ return {query:q,tracks};
+});
+app.get('/api/musubi/oto/stream',async(req,reply)=>{
+ const rawUrl=String((req.query as any)?.url||'').trim();
+ if(!rawUrl||!isAllowedOtoAudioUrl(rawUrl)){
+  return reply.code(400).send({error:'Invalid or disallowed preview audio URL'});
+ }
+ const ctrl=new AbortController();
+ const timer=setTimeout(()=>ctrl.abort(),8000);
+ try{
+  const upstream=await fetch(rawUrl,{signal:ctrl.signal,headers:{'User-Agent':'AniMatch-OtoMatch/2.5'}});
+  if(!upstream.ok)return reply.code(502).send({error:`Audio preview upstream HTTP ${upstream.status}`});
+  const buf=Buffer.from(await upstream.arrayBuffer());
+  const ct=upstream.headers.get('content-type')||'audio/mp4';
+  reply.header('Content-Type',ct);
+  reply.header('Cache-Control','public, max-age=3600');
+  return reply.send(buf);
+ }catch(e){
+  return reply.code(502).send({error:`Không tải được audio preview: ${e instanceof Error?e.message:String(e)}`});
+ }finally{
+  clearTimeout(timer);
+ }
+});
+const mapPlayReviewRow=(r:any):PlayReview=>({
+ id:`db-${r.id}`,
+ vnId:String(r.vn_id),
+ author:String(r.author_name||'Player'),
+ recommended:Boolean(r.recommended),
+ score:Number(r.score||80),
+ hoursPlayed:r.hours_played!==null&&r.hours_played!==undefined?Number(r.hours_played):null,
+ axes:r.axes&&typeof r.axes==='object'&&typeof r.axes.story==='number'?r.axes:undefined,
+ summary:String(r.summary||''),
+ hasSpoiler:Boolean(r.has_spoiler),
+ source:'Community',
+ createdAt:r.created_at?new Date(r.created_at).toISOString().slice(0,10):undefined,
+});
+const mapPlayCollectionRow=(r:any,viewerProfileId:string):PlayNicheCollection=>({
+ id:String(r.id),
+ title:String(r.title||'Niche Shelf'),
+ curator:String(r.curator_name||'Curator'),
+ curatorTag:r.source_kind==='vndb-ulist'?'VNDB Public Shelf':String(r.profile_id)===viewerProfileId?'Your Niche Shelf':'Community Niche Shelf',
+ description:String(r.description||''),
+ nicheTags:Array.isArray(r.niche_tags)?r.niche_tags.map(String):[],
+ itemIds:Array.isArray(r.item_ids)?r.item_ids.map(String):[],
+ isUserOwned:String(r.profile_id)===viewerProfileId,
+ sourceKind:r.source_kind==='vndb-ulist'?'vndb-ulist':'animatch',
+ sourceUrl:r.source_url?String(r.source_url):undefined,
 });
 app.get('/api/musubi/play',async(req)=>{
  const p=getProfile(req),h=await history(p.id);
  const dna=extractAnimeTasteDna(p,h,engine.byId);
- const feedback=await loadDomainFeedback(p.id,'play');
- return buildPlayBridge({topGenres:dna.topGenres,topThemes:dna.topThemes,topVisual:dna.topVisual,nsfwEnabled:Boolean(p.nsfwEnabled),feedback});
+ const [feedback,revRows,cachedRevRows,colRows]=await Promise.all([
+  loadDomainFeedback(p.id,'play'),
+  db.query('SELECT id,vn_id,author_name,recommended,score,hours_played,axes,summary,has_spoiler,created_at FROM musubi_play_reviews ORDER BY id DESC LIMIT 300'),
+  db.query('SELECT vn_id,reviews FROM musubi_play_review_cache'),
+  db.query('SELECT id,profile_id,curator_name,title,description,niche_tags,item_ids,source_kind,source_url FROM musubi_play_collections ORDER BY updated_at DESC LIMIT 150'),
+ ]);
+ const communityReviews=revRows.rows.map(mapPlayReviewRow);
+ const cachedReviewsByVn=new Map<string,PlayReview[]>();
+ for(const row of cachedRevRows.rows){
+  if(Array.isArray(row.reviews)&&row.reviews.length)cachedReviewsByVn.set(String(row.vn_id),row.reviews as PlayReview[]);
+ }
+ const communityCollections=colRows.rows.map(r=>mapPlayCollectionRow(r,p.id));
+ return buildPlayBridge({
+  db,
+  topGenres:dna.topGenres,
+  topThemes:dna.topThemes,
+  topVisual:dna.topVisual,
+  nsfwEnabled:Boolean(p.nsfwEnabled),
+  feedback,
+  communityReviews,
+  cachedReviewsByVn,
+  communityCollections,
+ });
+});
+app.post('/api/musubi/play/sync',async(_req,reply)=>{
+ try{
+  const vns=await fetchDiverseVndbCatalog({timeoutMs:35000,deep:true});
+  const links=await enrichVndbReleaseLinks(vns.slice(0,180).map(v=>v.id),15000);
+  for(const vn of vns){
+   const hit=links.get(vn.id);
+   if(hit){
+    if(hit.steamAppId&&!vn.steamAppId)vn.steamAppId=hit.steamAppId;
+    if(hit.storeUrl&&!vn.storeUrl)vn.storeUrl=hit.storeUrl;
+   }
+  }
+  const savedCount=await upsertVisualNovels(db,vns);
+  return {ok:true,synced:savedCount,withStoreLinks:links.size};
+ }catch(e){
+  return reply.code(502).send({error:`Không thể đồng bộ từ VNDB: ${e instanceof Error?e.message:String(e)}`});
+ }
+});
+app.get('/api/musubi/play/:vnId/detail',async(req,reply)=>{
+ const vnId=String((req.params as any)?.vnId||'').trim();
+ if(!/^v\d+$/i.test(vnId))return reply.code(400).send({error:'Invalid VN id'});
+ const q=z.object({steamAppId:z.coerce.number().int().positive().optional()}).safeParse(req.query);
+ const p=getProfile(req);
+ const revRows=await db.query('SELECT id,vn_id,author_name,recommended,score,hours_played,axes,summary,has_spoiler,created_at FROM musubi_play_reviews WHERE vn_id=$1 ORDER BY id DESC LIMIT 60',[vnId]);
+ const localReviews=revRows.rows.map(mapPlayReviewRow);
+ const detail=await fetchPlayVnDetail({
+  db,
+  vnId,
+  steamAppId:q.success?q.data.steamAppId??null:null,
+  nsfwEnabled:Boolean(p.nsfwEnabled),
+  localReviews,
+ });
+ if(!detail)return reply.code(404).send({error:'Không tìm thấy thông tin chi tiết cho Visual Novel này.'});
+ return detail;
+});
+app.get('/api/musubi/play/:vnId/reviews',async(req,reply)=>{
+ const vnId=String((req.params as any)?.vnId||'').trim();
+ if(!vnId||vnId.length>60)return reply.code(400).send({error:'Invalid VN id'});
+ const q=z.object({steamAppId:z.coerce.number().int().positive().optional()}).safeParse(req.query);
+ const revRows=await db.query('SELECT id,vn_id,author_name,recommended,score,hours_played,axes,summary,has_spoiler,created_at FROM musubi_play_reviews WHERE vn_id=$1 ORDER BY id DESC LIMIT 60',[vnId]);
+ const localReviews=revRows.rows.map(mapPlayReviewRow);
+ return getPlayItemReviews({db,vnId,steamAppId:q.success?q.data.steamAppId??null:null,localReviews});
+});
+app.get('/api/musubi/play/vndb-user/:userId/labels',async(req,reply)=>{
+ const userId=String((req.params as any)?.userId||'').trim();
+ try{
+  const labels=await fetchVndbUserLabels(userId);
+  return {userId:userId.toLowerCase(),labels};
+ }catch(e){
+  return reply.code(400).send({error:e instanceof Error?e.message:String(e)});
+ }
+});
+app.post('/api/musubi/play/collections/import-vndb',async(req,reply)=>{
+ const body=z.object({
+  userId:z.string().trim().regex(/^u\d+$/i,'VNDB User ID phải có dạng u12345'),
+  labelId:z.coerce.number().int().positive(),
+  labelName:z.string().trim().min(1).max(80),
+  description:z.string().trim().max(260).optional(),
+ }).safeParse(req.body);
+ if(!body.success)return reply.code(400).send({error:'Thiếu VNDB User ID (u...) hoặc danh sách công khai hợp lệ.'});
+ const p=getProfile(req),d=body.data;
+ const cleanUser=d.userId.toLowerCase();
+ try{
+  const {itemIds,vns}=await fetchVndbUserShelfItems(cleanUser,d.labelId);
+  if(itemIds.length===0)return reply.code(404).send({error:`Danh sách "${d.labelName}" của ${cleanUser} không có VN công khai nào.`});
+  if(vns.length>0)await upsertVisualNovels(db,vns).catch(()=>{});
+  const tagCounts=new Map<string,number>();
+  for(const vn of vns){
+   for(const t of [...vn.genres,...vn.themes.slice(0,2)])tagCounts.set(t,(tagCounts.get(t)??0)+1);
+  }
+  const nicheTags=[...tagCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k])=>k);
+  const id=`vndb-${cleanUser}-${d.labelId}`;
+  const sourceUrl=`https://vndb.org/${cleanUser}/ulist`;
+  const desc=d.description?.trim()||`Danh sách công khai "${d.labelName}" nhập trực tiếp từ tài khoản VNDB ${cleanUser}.`;
+  const r=await db.query(
+   `INSERT INTO musubi_play_collections(id,profile_id,curator_name,title,description,niche_tags,item_ids,source_kind,source_url)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'vndb-ulist',$8)
+    ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, description=EXCLUDED.description, niche_tags=EXCLUDED.niche_tags, item_ids=EXCLUDED.item_ids, updated_at=NOW()
+    RETURNING id,profile_id,curator_name,title,description,niche_tags,item_ids,source_kind,source_url`,
+   [id,p.id,`VNDB ${cleanUser}`,`${d.labelName} (${cleanUser})`,desc,nicheTags,itemIds,sourceUrl],
+  );
+  return reply.code(201).send({ok:true,importedVns:vns.length,collection:mapPlayCollectionRow(r.rows[0],p.id)});
+ }catch(e){
+  return reply.code(502).send({error:`Không nhập được danh sách VNDB: ${e instanceof Error?e.message:String(e)}`});
+ }
+});
+app.post('/api/musubi/play/reviews',async(req,reply)=>{
+ const body=z.object({
+  vnId:z.string().trim().min(1).max(60),
+  recommended:z.boolean().default(true),
+  score:z.coerce.number().int().min(1).max(100),
+  hoursPlayed:z.coerce.number().int().min(0).max(2000).nullable().optional(),
+  axes:z.object({
+   story:z.coerce.number().int().min(1).max(5),
+   art:z.coerce.number().int().min(1).max(5),
+   ost:z.coerce.number().int().min(1).max(5),
+   pacing:z.coerce.number().int().min(1).max(5),
+  }).optional(),
+  summary:z.string().trim().min(6).max(1400),
+  hasSpoiler:z.boolean().default(false),
+ }).safeParse(req.body);
+ if(!body.success)return reply.code(400).send({error:'Review cần điểm (1–100) và nội dung tối thiểu 6 ký tự.'});
+ const p=getProfile(req),d=body.data;
+ const r=await db.query(
+  'INSERT INTO musubi_play_reviews(profile_id,vn_id,author_name,recommended,score,hours_played,axes,summary,has_spoiler) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) RETURNING id,vn_id,author_name,recommended,score,hours_played,axes,summary,has_spoiler,created_at',
+  [p.id,d.vnId,p.displayName||'Player',d.recommended,d.score,d.hoursPlayed??null,JSON.stringify(d.axes??{}),d.summary,d.hasSpoiler],
+ );
+ return reply.code(201).send({ok:true,review:mapPlayReviewRow(r.rows[0])});
+});
+app.post('/api/musubi/play/collections',async(req,reply)=>{
+ const body=z.object({
+  title:z.string().trim().min(2).max(80),
+  description:z.string().trim().max(260).default(''),
+  nicheTags:z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+  itemIds:z.array(z.string().trim().min(1).max(60)).max(40).default([]),
+ }).safeParse(req.body);
+ if(!body.success)return reply.code(400).send({error:'Tên bộ sưu tập niche cần từ 2–80 ký tự.'});
+ const p=getProfile(req),d=body.data;
+ const id=`shelf-${randomUUID().slice(0,8)}`;
+ const dedupItems=[...new Set(d.itemIds)];
+ const dedupTags=[...new Set(d.nicheTags)];
+ const r=await db.query(
+  "INSERT INTO musubi_play_collections(id,profile_id,curator_name,title,description,niche_tags,item_ids,source_kind,source_url) VALUES($1,$2,$3,$4,$5,$6,$7,'animatch','') RETURNING id,profile_id,curator_name,title,description,niche_tags,item_ids,source_kind,source_url",
+  [id,p.id,p.displayName||'Curator',d.title,d.description,dedupTags,dedupItems],
+ );
+ return reply.code(201).send({ok:true,collection:mapPlayCollectionRow(r.rows[0],p.id)});
+});
+app.post('/api/musubi/play/collections/:id/items',async(req,reply)=>{
+ const id=String((req.params as any)?.id||'').trim();
+ const body=z.object({vnId:z.string().trim().min(1).max(60),mode:z.enum(['toggle','add','remove']).default('toggle')}).safeParse(req.body);
+ if(!id||!body.success)return reply.code(400).send({error:'Invalid collection update'});
+ const p=getProfile(req);
+ const existing=await db.query('SELECT id,profile_id,curator_name,title,description,niche_tags,item_ids FROM musubi_play_collections WHERE id=$1 AND profile_id=$2',[id,p.id]);
+ if(!existing.rowCount)return reply.code(404).send({error:'Không tìm thấy bộ sưu tập thuộc quyền sở hữu của bạn.'});
+ const cur:string[]=Array.isArray(existing.rows[0].item_ids)?existing.rows[0].item_ids.map(String):[];
+ const has=cur.includes(body.data.vnId);
+ let next=cur;
+ if(body.data.mode==='add'&&!has)next=[...cur,body.data.vnId];
+ else if(body.data.mode==='remove'&&has)next=cur.filter(x=>x!==body.data.vnId);
+ else if(body.data.mode==='toggle')next=has?cur.filter(x=>x!==body.data.vnId):[...cur,body.data.vnId];
+ const updated=await db.query(
+  'UPDATE musubi_play_collections SET item_ids=$1, updated_at=NOW() WHERE id=$2 AND profile_id=$3 RETURNING id,profile_id,curator_name,title,description,niche_tags,item_ids,source_kind,source_url',
+  [next.slice(0,40),id,p.id],
+ );
+ return {ok:true,added:!has&&next.includes(body.data.vnId),collection:mapPlayCollectionRow(updated.rows[0],p.id)};
+});
+app.delete('/api/musubi/play/collections/:id',async(req,reply)=>{
+ const id=String((req.params as any)?.id||'').trim();
+ if(!id)return reply.code(400).send({error:'Invalid collection id'});
+ const p=getProfile(req);
+ const deleted=await db.query('DELETE FROM musubi_play_collections WHERE id=$1 AND profile_id=$2 RETURNING id',[id,p.id]);
+ if(!deleted.rowCount)return reply.code(404).send({error:'Collection not found'});
+ return {ok:true,id};
 });
 app.get('/api/musubi/play/trailer',async(req,reply)=>{
  const q=z.object({
