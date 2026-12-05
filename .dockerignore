@@ -1,0 +1,10 @@
+node_modules
+**/dist
+.git
+apps/web/src
+tests
+benchmarks
+scripts
+data/*.csv
+anilist_enriched.jsonl
+*.md
